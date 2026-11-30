@@ -37,8 +37,22 @@ async function onPrSynchronize(d: Deps, p: Project, pr: any) {
   }
 }
 
+/** PR+sha evaluations in flight: workflow_run and check_suite often arrive together for the same commit. */
+const evaluating = new Set<string>();
+
 /** Re-evaluates required checks for a PR head; posts [병합] or the failure once per sha. */
 export async function evaluateChecks(d: Deps, p: Project, prNumber: number, sha: string) {
+  const key = `${p.name}#${prNumber}@${sha}`;
+  if (evaluating.has(key)) return;
+  evaluating.add(key);
+  try {
+    await evaluateChecksOnce(d, p, prNumber, sha);
+  } finally {
+    evaluating.delete(key);
+  }
+}
+
+async function evaluateChecksOnce(d: Deps, p: Project, prNumber: number, sha: string) {
   const r = d.store.requestByPr(p.name, prNumber);
   if (!r || r.state !== "pr_open") return;
   // one button per sha; a recorded failure may be overtaken by a later green re-run of the same sha

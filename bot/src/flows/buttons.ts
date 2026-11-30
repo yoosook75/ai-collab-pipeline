@@ -75,6 +75,12 @@ async function onMerge(d: Deps, p: Project, b: ButtonRow, e: Press, stage: Stage
   if (r) d.store.updateRequest(r.id, { state: "merged" });
   const text = `병합됨 · <@${e.user}> · ${nowKst()} · <${pr.htmlUrl}|#${pr.number}>`;
   await safe("병합 메시지 갱신", d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text)));
+  // any other [병합] still showing for this PR is now meaningless
+  for (const other of d.store.buttonsForPr(p.name, pr.number, "merge")) {
+    if (other.actionId === b.actionId || other.state !== "open") continue;
+    d.store.setButtonState(other.actionId, "superseded");
+    await safe("다른 병합 버튼 정리", d.slack.update(other.channelId, other.messageTs, "이미 병합됨", doneBlocks("이미 병합됨")));
+  }
 }
 
 const INCLUDED = (sha: string) => `이미 배포에 포함됨 · ${short(sha)}`;
