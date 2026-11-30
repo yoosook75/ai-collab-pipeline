@@ -175,3 +175,39 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
 - 같은 내용의 알림은 버전마다 한 번만 보냄 (`/var/lib/acp-secpatch/state.json`)
 - 수동 확인: `sudo python3 /opt/acp/bin/php_secpatch.py check --dry-run`
 - 테스트: `python -m unittest deploy/ops/test_php_secpatch.py`
+
+## 앱 배포: deskora (2026-11-30 적용)
+
+2단계(슬랙·지라로 일 맡기기)에서 [배포 승인] 버튼이 부를 배포 스크립트. 지금은 손으로 실행하고, 봇 연결은 2단계 계획 2에서 함.
+하는 일은 하나: **이 프로젝트를 origin/main에 있는 이 커밋으로 배포하고, 실패하면 되돌림.**
+
+- 스크립트: `deploy/ops/app_deploy.py` → `/opt/acp/bin/app_deploy.py` (ops 알림 때문에 `php_secpatch.py`, `env_watch.py`와 같은 폴더에 둠)
+- 설정: `/etc/acp-deploy/projects.json` (root 640, 형식: `deploy/ops/app-deploy-projects.example.json`)
+- 코드 가져오기: 저장소 하나에만 쓰는 **읽기 전용 배포 키** `/etc/acp-deploy/keys/deskora` (deskora 사용자 소유, GitHub 배포 키 이름 `vps-deploy (read-only)`). VPS 클론의 origin은 SSH 주소
+- 지금 배포된 커밋: `/var/lib/acp-deploy/deskora.json` (없으면 git HEAD)
+- 동시 실행 잠금: `/run/acp-deploy/deskora.lock`
+
+순서: 잠금 → 끊긴 배포 기록 확인 → `git fetch` → 대상 판단(main에 없는 커밋·오래된 커밋 거절) → 지금 이미지를 `<컨테이너>:deploy-backup`으로 태그(실패하면 아무것도 안 바꾸고 멈춤) → 상태 파일에 `in_progress` 기록 → `git reset --hard <커밋>`(HEAD가 실제로 옮겨졌는지 확인) → `compose build api web` → `up -d --no-deps`(mongo는 건드리지 않음) → 사이트와 `/api/health`가 200인지 확인(최대 7번) → 실패하면 백업 이미지와 이전 커밋으로 되돌림 → 결과를 ops 디스코드로 알림.
+
+`git clean`은 쓰지 않음: VPS에만 있는 `compose.override.yaml`(추적 안 됨), `server/.env`(ignore), 상위 폴더의 `nginx-perf.conf`, `mongo-keyfile`은 배포가 건드리지 않음.
+
+| 결과 | 뜻 | 종료 코드 |
+|---|---|---|
+| `deployed` | 배포 완료, 상태 확인 통과 | 0 |
+| `already_deployed` | 이미 그 커밋 (기록만 맞춤, 재시작 없음) | 0 |
+| `busy` | 다른 배포가 진행 중, 아무것도 안 함 | 75 |
+| `rejected` | 형식 오류, 모르는 프로젝트, main에 없는 커밋, 코드 가져오기 실패 | 1 |
+| `stale` | 이미 배포된 것보다 오래된 커밋 | 1 |
+| `build_failed` | 빌드 실패, 실행 중인 사이트는 그대로 | 1 |
+| `preflight_failed` | 백업 태그·컨테이너 정보·git 이동 실패, 사이트는 그대로 | 1 |
+| `interrupted` | 이전 배포가 중간에 끊긴 기록이 있어 막음 (critical 알림) | 1 |
+| `rolled_back` | 상태 확인 실패 → 이전 버전으로 되돌림, 사이트 정상 | 1 |
+| `rollback_failed` | 되돌린 뒤에도 비정상, 바로 확인 필요 (critical 알림) | 1 |
+
+- 수동 실행: `sudo python3 /opt/acp/bin/app_deploy.py deploy deskora <40자리 커밋>` (결과는 JSON 한 줄)
+- `interrupted`가 나오면: 사이트 응답, `docker ps`, `git -C … rev-parse HEAD`를 확인해 실제 상태를 맞춘 뒤 `/var/lib/acp-deploy/deskora.json`에서 `in_progress`를 지우고 `sha`를 실제 배포된 커밋으로 적음
+- 보안 패치와 같은 잠금: secpatch 대상에 `"deploy_lock": "deskora"`가 있으면 배포 중에는 패치를 다음 날로 미룸 (deskora-web)
+- SSH 강제 명령으로 실행되면 연결이 끊겨도(SIGHUP) 빌드를 계속함
+- 강제 명령 모드: `app_deploy.py --ssh`는 `SSH_ORIGINAL_COMMAND`의 `deploy <프로젝트> <커밋>`만 받음 (봇용 SSH 키 연결은 계획 2)
+- 손으로 되돌리기: `docker tag deskora-api:deploy-backup api-api && docker tag deskora-web:deploy-backup api-web` → `sudo -u deskora git -C /opt/apps/deskora-shopping-mall/api reset --hard <이전 커밋>` → `docker compose -p api --project-directory … -f compose.yaml -f compose.override.yaml up -d --no-build api web`
+- 테스트: `python -m unittest deploy/ops/test_app_deploy.py`

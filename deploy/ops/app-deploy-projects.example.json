@@ -1,0 +1,13 @@
+{
+  "deskora": {
+    "dir": "/opt/apps/deskora-shopping-mall/api",
+    "git_user": "deskora",
+    "branch": "main",
+    "compose_files": ["compose.yaml", "compose.override.yaml"],
+    "services": ["api", "web"],
+    "containers": {"api": "deskora-api", "web": "deskora-web"},
+    "health": ["https://deskora.example/", "https://deskora.example/api/health"],
+    "resolve": "deskora.example:443:127.0.0.1",
+    "deploy_key": "/etc/acp-deploy/keys/deskora"
+  }
+}

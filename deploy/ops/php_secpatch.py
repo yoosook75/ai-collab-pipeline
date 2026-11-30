@@ -27,6 +27,8 @@ CONFIG = os.environ.get("SECPATCH_CONFIG", "/etc/acp-secpatch/targets.json")
 STATE_FILE = os.environ.get("SECPATCH_STATE", "/var/lib/acp-secpatch/state.json")
 UA = "acp-php-secpatch/1.0"
 BACKUP_TAG = "secpatch-backup"
+# app_deploy.py와 같은 잠금: 같은 앱을 배포 중일 때는 보안 패치를 미룸 (대상의 "deploy_lock" = 프로젝트 이름)
+DEPLOY_LOCK_DIR = os.environ.get("APP_DEPLOY_LOCK_DIR", "/run/acp-deploy")
 
 
 # ---------- pure logic ----------
@@ -253,7 +255,7 @@ def apply(targets, st, dry_run=False, run=run_cmd):
     if not pending:
         return []
     by_name = {t["name"]: t for t in targets}
-    results = []
+    results, keep = [], []
     for p in pending:
         t = by_name.get(p["name"])
         if not t:
@@ -261,8 +263,21 @@ def apply(targets, st, dry_run=False, run=run_cmd):
         if dry_run:
             results.append((True, f"(dry-run) {t['name']} → {p['expected']}"))
             continue
-        results.append(apply_target(t, p["expected"], run=run))
-    st["pending"] = []
+        lock = None
+        if t.get("deploy_lock"):
+            from app_deploy import acquire_lock
+            lock = acquire_lock(DEPLOY_LOCK_DIR, t["deploy_lock"])
+            if lock is None:
+                keep.append(p)
+                results.append((True, f"⏸ {t['name']}: 앱 배포가 진행 중이라 다음 날 다시 시도"))
+                continue
+        try:
+            results.append(apply_target(t, p["expected"], run=run))
+        finally:
+            if lock is not None:
+                from app_deploy import release_lock
+                release_lock(lock)
+    st["pending"] = keep
     ok = all(r[0] for r in results)
     send("보안 패치 적용 " + ("완료" if ok else "이상 발견"), "\n".join(r[1] for r in results),
          "ok" if ok else "critical", dry_run)
