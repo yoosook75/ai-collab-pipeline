@@ -98,6 +98,8 @@ class FakeRunner(FakeGit):
             self.git_cmds.append(j)
             if "rev-parse" in cmd:
                 return 0, self.head
+            if "reset" in cmd and "--hard" in cmd:
+                self.head = cmd[-1]  # like real git: HEAD follows the reset
             return 0, ""
         if cmd[:2] == ["docker", "inspect"]:
             fmt = cmd[cmd.index("-f") + 1]
@@ -118,7 +120,7 @@ class FakeRunner(FakeGit):
         return 0, ""
 
 
-class Deploy(unittest.TestCase):
+class DeployBase(unittest.TestCase):
     def setUp(self):
         import tempfile
         self.tmp = tempfile.TemporaryDirectory()
@@ -147,6 +149,7 @@ class Deploy(unittest.TestCase):
         with open(os.path.join(self.state_dir, "deskora.json")) as f:
             return json.load(f)
 
+class Deploy(DeployBase):
     def test_success_backs_up_builds_and_records(self):
         r = self.deploy_with(FakeRunner())
         self.assertEqual(r["result"], "deployed", r)
@@ -158,7 +161,7 @@ class Deploy(unittest.TestCase):
         self.assertIn(f"reset --hard {NEW}", log)
         self.assertIn("-f /opt/apps/deskora-shopping-mall/api/compose.yaml -f /opt/apps/deskora-shopping-mall/api/compose.override.yaml", log)
         self.assertIn("build api web", log)
-        self.assertIn("up -d api web", log)
+        self.assertIn("up -d --no-deps api web", log)
         self.assertEqual(self.state()["sha"], NEW)
         self.assertEqual(self.sent[0][0], "info")
 
@@ -180,7 +183,7 @@ class Deploy(unittest.TestCase):
         self.assertIn("docker tag deskora-api:deploy-backup api-api", log)
         self.assertIn("docker tag deskora-web:deploy-backup api-web", log)
         self.assertIn(f"reset --hard {OLD}", log)
-        self.assertIn("up -d --no-build api web", log)
+        self.assertIn("up -d --no-deps --no-build api web", log)
         self.assertEqual(self.state()["sha"], OLD)
         self.assertEqual(self.sent[0][0], "warn")
 
@@ -232,7 +235,110 @@ class Deploy(unittest.TestCase):
         self.assertEqual(r["previous"], OLD)
 
 
+class FailingRunner(FakeRunner):
+    """FakeRunner that fails (or raises) on the first command containing `needle`."""
+
+    def __init__(self, needle, raise_exc=False, **kw):
+        super().__init__(**kw)
+        self.needle, self.raise_exc, self.hit = needle, raise_exc, False
+
+    def __call__(self, cmd):
+        j = " ".join(cmd)
+        if not self.hit and self.needle in j:
+            self.hit = True
+            self.cmds.append(j)
+            if self.raise_exc:
+                raise OSError("boom")
+            return 1, "error: simulated failure"
+        return super().__call__(cmd)
+
+
+class HeadMismatchRunner(FakeRunner):
+    def __call__(self, cmd):
+        if "rev-parse" in cmd and self.cmds and any("reset --hard" in c for c in self.cmds):
+            self.cmds.append(" ".join(cmd))
+            return 0, OLD  # reset "succeeded" but HEAD did not move
+        return super().__call__(cmd)
+
+
+class DeployFailurePaths(DeployBase):
+    def test_reset_failure_touches_no_containers(self):
+        r = self.deploy_with(FailingRunner(f"reset --hard {NEW}"))
+        self.assertEqual(r["result"], "preflight_failed", r)
+        self.assertNotIn(" build ", self.log())
+        self.assertNotIn(" up ", self.log())
+        self.assertNotIn("in_progress", self.state() if os.path.exists(os.path.join(self.state_dir, "deskora.json")) else {})
+
+    def test_head_must_match_target_after_reset(self):
+        r = self.deploy_with(HeadMismatchRunner())
+        self.assertEqual(r["result"], "preflight_failed", r)
+        self.assertNotIn(" build ", self.log())
+
+    def test_inspect_failure_aborts_before_any_change(self):
+        r = self.deploy_with(FailingRunner("{{.Image}}"))
+        self.assertEqual(r["result"], "preflight_failed", r)
+        self.assertNotIn("reset --hard", self.log())
+
+    def test_backup_tag_failure_aborts_before_any_change(self):
+        r = self.deploy_with(FailingRunner(":deploy-backup"))
+        self.assertEqual(r["result"], "preflight_failed", r)
+        self.assertNotIn("reset --hard", self.log())
+
+    def test_up_failure_rolls_back(self):
+        r = self.deploy_with(FailingRunner("up -d --no-deps api web"))
+        self.assertEqual(r["result"], "rolled_back", r)
+        self.assertIn(f"reset --hard {OLD}", self.log())
+
+    def test_up_never_touches_dependencies(self):
+        self.deploy_with(FakeRunner(health_ok=False))
+        ups = [c for c in self.run.cmds if " up " in f" {c} "]
+        self.assertTrue(ups)
+        self.assertTrue(all("--no-deps" in c for c in ups), ups)
+
+    def test_unexpected_exception_mid_run_rolls_back_and_alerts(self):
+        r = self.deploy_with(FailingRunner("build api web", raise_exc=True))
+        self.assertEqual(r["result"], "rolled_back", r)
+        self.assertIn(f"reset --hard {OLD}", self.log())
+        self.assertIn("critical", [lvl for lvl, _ in self.sent])
+
+    def test_in_progress_marker_is_written_before_reset_and_cleared_after(self):
+        seen = {}
+        test = self
+
+        class Peek(FakeRunner):
+            def __call__(self, cmd):
+                if "build" in cmd:
+                    with open(os.path.join(test.state_dir, "deskora.json")) as f:
+                        seen.update(json.load(f))
+                return super().__call__(cmd)
+
+        r = self.deploy_with(Peek())
+        self.assertEqual(r["result"], "deployed")
+        self.assertEqual(seen.get("in_progress", {}).get("sha"), NEW)
+        self.assertNotIn("in_progress", self.state())
+
+    def test_interrupted_previous_run_blocks_next_deploy(self):
+        os.makedirs(self.state_dir, exist_ok=True)
+        with open(os.path.join(self.state_dir, "deskora.json"), "w") as f:
+            json.dump({"sha": OLD, "in_progress": {"sha": NEW, "previous": OLD, "at": "x"}}, f)
+        r = self.deploy_with(FakeRunner())
+        self.assertEqual(r["result"], "interrupted", r)
+        self.assertNotIn("docker", self.log())
+        self.assertNotIn("reset --hard", self.log())
+        self.assertIn("critical", [lvl for lvl, _ in self.sent])
+
+
 class Cli(unittest.TestCase):
+    def test_ssh_mode_ignores_hangup(self):
+        called = []
+        orig = ad._ignore_hangup
+        ad._ignore_hangup = lambda: called.append(True)
+        try:
+            Cli.run_main(self, ["--ssh"], {"SSH_ORIGINAL_COMMAND": f"deploy deskora {NEW}"}, FakeRunner())
+        finally:
+            ad._ignore_hangup = orig
+        self.assertEqual(called, [True])
+
     def run_main(self, argv, environ, run):
         import contextlib
         import io

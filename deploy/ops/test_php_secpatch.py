@@ -192,6 +192,55 @@ class NginxEol(unittest.TestCase):
         self.assertTrue(sent and "지원" in sent[0] and "1.27" in sent[0], sent)
 
 
+class SharedDeployLock(unittest.TestCase):
+    """deskora-web is also deployed by app_deploy.py; the two must never run at the same time."""
+
+    def setUp(self):
+        import app_deploy
+        self.ad = app_deploy
+        self.tmp = tempfile.TemporaryDirectory()
+        self.orig = (sp.DEPLOY_LOCK_DIR, sp.send)
+        sp.DEPLOY_LOCK_DIR = self.tmp.name
+        self.sent = []
+        sp.send = lambda title, desc, level, dry_run=False: self.sent.append((level, desc))
+        self.target = dict(NGINX_WEB, deploy_lock="deskora")
+
+    def tearDown(self):
+        sp.DEPLOY_LOCK_DIR, sp.send = self.orig
+        self.tmp.cleanup()
+
+    def test_apply_waits_while_app_deploy_holds_lock(self):
+        held = self.ad.acquire_lock(self.tmp.name, "deskora")
+        try:
+            run = FakeRunner()
+            st = {"pending": [{"name": "deskora-web", "expected": "1.30.8"}]}
+            sp.apply([self.target], st, run=run)
+        finally:
+            self.ad.release_lock(held)
+        self.assertEqual(run.cmds, [])
+        self.assertEqual(st["pending"], [{"name": "deskora-web", "expected": "1.30.8"}])
+        self.assertNotIn("critical", [lvl for lvl, _ in self.sent])
+        self.assertIn("배포", self.sent[0][1])
+
+    def test_apply_holds_deploy_lock_while_patching(self):
+        test = self
+
+        class R(FakeRunner):
+            def __call__(self, cmd):
+                j = " ".join(cmd)
+                if "nginx -v" in j:
+                    return 0, "nginx version: nginx/1.30.8"
+                if "build" in cmd:
+                    test.lock_free_during_build = test.ad.acquire_lock(test.tmp.name, "deskora") is not None
+                return super().__call__(cmd)
+
+        st = {"pending": [{"name": "deskora-web", "expected": "1.30.8"}]}
+        results = sp.apply([self.target], st, run=R())
+        self.assertTrue(results[0][0], results)
+        self.assertFalse(self.lock_free_during_build)
+        self.assertIsNotNone(self.ad.acquire_lock(self.tmp.name, "deskora"))  # released afterwards
+
+
 class State(unittest.TestCase):
     def test_notifies_once_per_target_version(self):
         with tempfile.TemporaryDirectory() as d:

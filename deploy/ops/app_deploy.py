@@ -7,7 +7,8 @@ Does exactly one thing: deploy <project> at <commit on origin/main>, verify, rol
   app_deploy.py --ssh            forced-command mode: reads SSH_ORIGINAL_COMMAND ("deploy <project> <sha>")
 
 Prints one JSON line {"result", "project", "sha", "previous", "detail"}.
-result: deployed | already_deployed | rolled_back | rollback_failed | build_failed | busy | stale | rejected
+result: deployed | already_deployed | rolled_back | rollback_failed | build_failed | preflight_failed |
+        interrupted | busy | stale | rejected
 """
 import json
 import os
@@ -107,21 +108,33 @@ def release_lock(f):
         f.close()
 
 
-def read_state(state_dir, name):
+def _state_path(state_dir, name):
+    return os.path.join(state_dir, f"{name}.json")
+
+
+def load_state(state_dir, name):
     try:
-        with open(os.path.join(state_dir, f"{name}.json"), encoding="utf-8") as f:
-            return json.load(f).get("sha")
+        with open(_state_path(state_dir, name), encoding="utf-8") as f:
+            return json.load(f)
     except (OSError, ValueError):
-        return None
+        return {}
 
 
-def write_state(state_dir, name, sha):
+def read_state(state_dir, name):
+    return load_state(state_dir, name).get("sha")
+
+
+def write_state(state_dir, name, sha, in_progress=None):
+    """Atomically record the deployed sha; in_progress marks a run that has started changing things."""
     import datetime
     os.makedirs(state_dir, exist_ok=True)
-    path = os.path.join(state_dir, f"{name}.json")
+    data = {"sha": sha, "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if in_progress:
+        data["in_progress"] = in_progress
+    path = _state_path(state_dir, name)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"sha": sha, "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f)
+        json.dump(data, f)
     os.replace(tmp, path)
 
 
@@ -159,10 +172,21 @@ def deploy(project_name, sha, projects, run=run_cmd, settle=10, retries=6, retry
                 out["detail"] = (out["detail"] + f" / 알림 실패: {e}").strip(" /")
         return out
 
+    def preflight_failed(detail):
+        return finish("preflight_failed", detail, "warn", f"배포 중단 · 준비 실패 · {project_name} {short(sha)}")
+
     lock = acquire_lock(lock_dir, project_name)
     if lock is None:
         return finish("busy", "다른 배포가 진행 중")
     try:
+        state = load_state(state_dir, project_name)
+        if state.get("in_progress"):
+            ip = state["in_progress"]
+            return finish("interrupted",
+                          f"이전 배포({short(ip.get('sha'))})가 중간에 끊긴 기록이 있음. 사이트·이미지·git 상태를 확인한 뒤 "
+                          f"{_state_path(state_dir, project_name)}의 in_progress를 지워야 다음 배포가 가능",
+                          "critical", f"배포 막힘 · 이전 배포가 중간에 끊김 · {project_name}")
+
         branch = p.get("branch", "main")
         ssh = f"ssh -i {p['deploy_key']} -o IdentitiesOnly=yes -o BatchMode=yes"
         rc, msg = run(["sudo", "-u", p["git_user"], "env", f"GIT_SSH_COMMAND={ssh}",
@@ -170,7 +194,7 @@ def deploy(project_name, sha, projects, run=run_cmd, settle=10, retries=6, retry
         if rc != 0:
             return finish("rejected", f"코드를 가져오지 못함: {msg[-200:]}")
 
-        previous = read_state(state_dir, project_name)
+        previous = state.get("sha")
         if not previous:
             _, head = run(git(p, "rev-parse", "HEAD"))
             previous = head if SHA_RE.match(head or "") else None
@@ -184,49 +208,86 @@ def deploy(project_name, sha, projects, run=run_cmd, settle=10, retries=6, retry
             why = {"rejected": f"origin/{branch}에 없는 커밋", "stale": "이미 배포된 것보다 오래된 커밋"}[verdict]
             return finish(verdict, why)
 
+        # --- 바꾸기 전 준비: 하나라도 실패하면 아무것도 건드리지 않고 멈춤 ---
         services = p["services"]
         images = {}
         for svc in services:
             c = p["containers"][svc]
-            _, img_id = run(["docker", "inspect", "-f", "{{.Image}}", c])
-            _, img_name = run(["docker", "inspect", "-f", "{{.Config.Image}}", c])
+            rc1, img_id = run(["docker", "inspect", "-f", "{{.Image}}", c])
+            rc2, img_name = run(["docker", "inspect", "-f", "{{.Config.Image}}", c])
+            if rc1 != 0 or rc2 != 0 or not img_id or not img_name:
+                return preflight_failed(f"{c} 컨테이너 정보를 읽지 못함")
             images[svc] = img_name
-            run(["docker", "tag", img_id, f"{c}:{BACKUP_TAG}"])
-        _, compose_project = run(["docker", "inspect", "-f",
-                                  '{{index .Config.Labels "com.docker.compose.project"}}', p["containers"][services[0]]])
+            rc, msg = run(["docker", "tag", img_id, f"{c}:{BACKUP_TAG}"])
+            if rc != 0:
+                return preflight_failed(f"{c} 백업 태그 실패: {msg[-200:]}")
+        rc, compose_project = run(["docker", "inspect", "-f",
+                                   '{{index .Config.Labels "com.docker.compose.project"}}', p["containers"][services[0]]])
+        if rc != 0 or not compose_project:
+            return preflight_failed("compose 프로젝트 이름을 읽지 못함")
         compose = ["docker", "compose", "-p", compose_project, "--project-directory", p["dir"]]
         for f in p["compose_files"]:
             compose += ["-f", f"{p['dir']}/{f}"]
+        # --no-deps: 앱 배포가 mongo 같은 의존 서비스를 다시 만들지 않게
+        up = compose + ["up", "-d", "--no-deps"]
 
-        run(git(p, "reset", "--hard", sha))
-        rc, msg = run(compose + ["build", *services])
-        if rc != 0:
+        # 여기서부터 바뀜: 끊기면 다음 실행이 알아챌 수 있도록 먼저 표시
+        write_state(state_dir, project_name, previous, in_progress={"sha": sha, "previous": previous})
+
+        def restore(reason, level):
+            for svc in services:
+                run(["docker", "tag", f"{p['containers'][svc]}:{BACKUP_TAG}", images[svc]])
             if previous:
                 run(git(p, "reset", "--hard", previous))
-            return finish("build_failed", f"빌드 실패, 사이트는 그대로: {msg[-300:]}", "warn",
-                          f"배포 실패 · 빌드 오류 · {project_name} {short(sha)}")
-
-        run(compose + ["up", "-d", *services])
-        time.sleep(settle)
-        if _healthy(run, p, retries, retry_wait):
-            write_state(state_dir, project_name, sha)
-            return finish("deployed", "", "info", f"배포 완료 · {project_name} {short(sha)}")
-
-        for svc in services:
-            run(["docker", "tag", f"{p['containers'][svc]}:{BACKUP_TAG}", images[svc]])
-        if previous:
-            run(git(p, "reset", "--hard", previous))
-        run(compose + ["up", "-d", "--no-build", *services])
-        time.sleep(settle)
-        if _healthy(run, p, retries, retry_wait):
-            if previous:
+            run(up + ["--no-build", *services])
+            time.sleep(settle)
+            if _healthy(run, p, retries, retry_wait):
                 write_state(state_dir, project_name, previous)
-            return finish("rolled_back", "상태 확인 실패 → 이전 이미지로 되돌림, 사이트 정상", "warn",
-                          f"배포 실패 · 되돌림 완료 · {project_name} {short(sha)}")
-        return finish("rollback_failed", "상태 확인 실패, 되돌린 뒤에도 비정상 — 바로 확인 필요", "critical",
-                      f"배포 실패 · 되돌림도 실패 · {project_name}")
+                return finish("rolled_back", f"{reason} → 이전 버전으로 되돌림, 사이트 정상", level,
+                              f"배포 실패 · 되돌림 완료 · {project_name} {short(sha)}")
+            return finish("rollback_failed", f"{reason}, 되돌린 뒤에도 비정상. 바로 확인 필요", "critical",
+                          f"배포 실패 · 되돌림도 실패 · {project_name}")
+
+        try:
+            rc, msg = run(git(p, "reset", "--hard", sha))
+            _, head = run(git(p, "rev-parse", "HEAD"))
+            if rc != 0 or head != sha:
+                if previous:
+                    run(git(p, "reset", "--hard", previous))
+                write_state(state_dir, project_name, previous)
+                return preflight_failed(f"git을 {short(sha)}로 옮기지 못함: {msg[-200:]}")
+
+            rc, msg = run(compose + ["build", *services])
+            if rc != 0:
+                if previous:
+                    run(git(p, "reset", "--hard", previous))
+                write_state(state_dir, project_name, previous)
+                return finish("build_failed", f"빌드 실패, 사이트는 그대로: {msg[-300:]}", "warn",
+                              f"배포 실패 · 빌드 오류 · {project_name} {short(sha)}")
+
+            rc, msg = run(up + services)
+            if rc != 0:
+                return restore(f"컨테이너 시작 실패: {msg[-200:]}", "warn")
+            time.sleep(settle)
+            if _healthy(run, p, retries, retry_wait):
+                write_state(state_dir, project_name, sha)
+                return finish("deployed", "", "info", f"배포 완료 · {project_name} {short(sha)}")
+            return restore("상태 확인 실패", "warn")
+        except Exception as e:  # 예상 못 한 오류: 되돌리고 반드시 알림
+            try:
+                return restore(f"예상 못 한 오류({type(e).__name__}: {e})", "critical")
+            except Exception as e2:
+                return finish("rollback_failed", f"오류 {e} 뒤 되돌리기도 실패: {e2}", "critical",
+                              f"배포 실패 · 되돌림도 실패 · {project_name}")
     finally:
         release_lock(lock)
+
+
+def _ignore_hangup():
+    """SSH 연결이 끊겨도(SIGHUP) 빌드 도중 죽지 않게 함."""
+    import signal
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
 def main(argv=None, environ=None, run=run_cmd, projects=None, **kwargs):
@@ -237,6 +298,7 @@ def main(argv=None, environ=None, run=run_cmd, projects=None, **kwargs):
     try:
         projects = projects if projects is not None else load_projects()
         if argv == ["--ssh"]:
+            _ignore_hangup()
             text = environ.get("SSH_ORIGINAL_COMMAND", "")
         elif len(argv) == 3:
             text = " ".join(argv)
