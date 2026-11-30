@@ -1,0 +1,24 @@
+{
+  "name": "acp-slackbot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Slack ↔ Jira ↔ GitHub bridge for AI-assisted work (phase 2)",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "^7.1.0",
+    "@octokit/rest": "^21.0.0",
+    "@slack/bolt": "^4.1.0",
+    "tsx": "^4.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}
