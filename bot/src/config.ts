@@ -18,6 +18,8 @@ export interface Config {
   jiraBaseUrl: string;
   jiraAiAccountId: string;
   githubAppId: number;
+  /** login of the GitHub App bot that opens PRs and comments ("<slug>[bot]") */
+  githubBotLogin: string;
   httpPort: number;
   dbPath: string;
   deploySsh: { host: string; user: string; keyPath: string };
@@ -69,6 +71,7 @@ export function loadConfig(configPath: string, secretsDir: string): Config {
     jiraBaseUrl: String(raw.jiraBaseUrl).replace(/\/$/, ""),
     jiraAiAccountId: raw.jiraAiAccountId,
     githubAppId: Number(raw.githubAppId),
+    githubBotLogin: raw.githubBotLogin ?? "acp-ai-bot-yoosook75[bot]",
     httpPort: Number(raw.httpPort ?? 3000),
     dbPath: raw.dbPath ?? "/data/bot.sqlite",
     deploySsh: raw.deploySsh,
