@@ -1,0 +1,34 @@
+# 슬랙 봇 (2단계). VPS: /opt/acp/slackbot/compose.yaml 로 복사해서 사용.
+#   sudo BOT_IMAGE=ghcr.io/yoosook75/acp-slackbot:<커밋> docker compose -f /opt/acp/slackbot/compose.yaml up -d
+# 업데이트는 사람이 이미지 태그를 바꿔서 함 (봇은 스스로를 배포하지 않음).
+name: acp-slackbot
+
+services:
+  bot:
+    image: ${BOT_IMAGE:?BOT_IMAGE를 지정하세요}
+    container_name: acp-slackbot
+    restart: unless-stopped
+    # 호스트의 전용 계정(acp-slackbot, uid 1500)으로 실행: 비밀값 파일은 이 계정만 읽을 수 있음
+    user: "1500:1500"
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      BOT_CONFIG: /config/config.json
+      BOT_SECRETS: /secrets
+      NODE_OPTIONS: --disable-warning=ExperimentalWarning
+    volumes:
+      - /opt/acp/slackbot/config.json:/config/config.json:ro
+      - /opt/acp/slackbot/secrets:/secrets:ro
+      - /opt/acp/slackbot/data:/data
+    # 배포 명령(강제 명령 SSH)을 호스트로 보낼 때 쓰는 주소
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Caddy가 /slackbot/* 를 이 컨테이너로 넘김 (공개 포트는 열지 않음)
+    networks: [acp-edge]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  acp-edge:
+    external: true

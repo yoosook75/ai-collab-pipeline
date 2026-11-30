@@ -1,0 +1,21 @@
+{
+  "projects": [
+    {
+      "name": "deskora",
+      "slackChannelId": "C0CMSEJPPEH",
+      "repo": "yoosook75/vibe-coding-shopping-mall-api",
+      "jiraKey": "DSK",
+      "deployProject": "deskora",
+      "requiredChecks": ["server-tests", "client-checks", "secret-scan"],
+      "siteUrl": "https://deskora.twstore.kr/"
+    }
+  ],
+  "allowedSlackUsers": ["U0CN02FCGQL"],
+  "allowedJiraAccounts": ["<업무용 지라 계정 accountId>"],
+  "jiraBaseUrl": "https://trueway-hq.atlassian.net",
+  "jiraAiAccountId": "<AI 지라 계정 accountId>",
+  "githubAppId": 5932449,
+  "httpPort": 3000,
+  "dbPath": "/data/bot.sqlite",
+  "deploySsh": { "host": "host.docker.internal", "user": "acp-appdeploy", "keyPath": "/secrets/deploy_key" }
+}
