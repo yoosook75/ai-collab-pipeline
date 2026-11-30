@@ -1,5 +1,6 @@
 /** Calls /opt/acp/bin/app_deploy.py through the SSH forced command; the only thing the bot can ask the host. */
 import { execFile } from "node:child_process";
+import { posix } from "node:path";
 
 export type DeployResult =
   | "deployed" | "already_deployed" | "rolled_back" | "rollback_failed" | "build_failed"
@@ -42,6 +43,8 @@ export class Deployer {
     }
     const { code, stdout, stderr } = await this.exec("ssh", [
       "-i", this.ssh.keyPath, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+      // host key pinned next to the deploy key (the container user has no ~/.ssh)
+      "-o", `UserKnownHostsFile=${posix.join(posix.dirname(this.ssh.keyPath), "known_hosts")}`,
       `${this.ssh.user}@${this.ssh.host}`, `deploy ${project} ${sha}`,
     ], this.timeoutMs);
     const line = stdout.trim().split("\n").reverse().find((l) => l.trim().startsWith("{"));

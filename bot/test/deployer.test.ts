@@ -43,6 +43,7 @@ describe("Deployer", () => {
     expect(calls[0].cmd).toBe("ssh");
     expect(calls[0].args).toEqual([
       "-i", "/secrets/deploy_key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+      "-o", "UserKnownHostsFile=/secrets/known_hosts",
       "acp-appdeploy@host.docker.internal", `deploy deskora ${SHA}`,
     ]);
   });
