@@ -2,12 +2,20 @@
 import type { Project } from "../config.ts";
 import type { ButtonRow } from "../store.ts";
 import { isAllowedSlackUser, log, type Deps } from "../deps.ts";
-import { doneBlocks, short } from "../messages.ts";
+import { deployButton, doneBlocks, short } from "../messages.ts";
 
 type Press = { actionId: string; user: string; channel: string; messageTs: string };
 
+/** Set once the irreversible step (merge / deploy) has run; after that nothing may re-open the button. */
+type Stage = { committed: boolean };
+
 const nowKst = () =>
   new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Follow-up Slack/Jira calls after the fact: a failure is logged, never allowed to undo or stop the rest. */
+const safe = (what: string, p: Promise<unknown>) => p.catch((e) => log(`${what} 실패`, e));
+
+const deployWaitingText = (p: Project, b: ButtonRow) => `배포 대기 · ${p.name} ${short(b.sha)}${b.prNumber ? ` (PR #${b.prNumber})` : ""}`;
 
 export async function onButton(d: Deps, e: Press): Promise<void> {
   const b = d.store.claimButton(e.actionId);
@@ -25,17 +33,24 @@ export async function onButton(d: Deps, e: Press): Promise<void> {
     await d.slack.ephemeral(e.channel, e.user, "이 버튼은 허용된 사람만 누를 수 있어요.");
     return;
   }
+  const stage: Stage = { committed: false };
   try {
-    if (b.kind === "merge") await onMerge(d, p, b, e);
-    else await onDeploy(d, p, b, e);
+    if (b.kind === "merge") await onMerge(d, p, b, e, stage);
+    else await onDeploy(d, p, b, e, stage);
   } catch (err) {
     log(`${b.kind} 버튼 처리 실패`, err);
+    if (stage.committed) return; // merge/deploy already happened: never offer it again
     d.store.setButtonState(b.actionId, "open");
-    await d.slack.ephemeral(e.channel, e.user, `처리 중 오류가 났어요. 다시 눌러 주세요.\n> ${String((err as Error).message).slice(0, 200)}`);
+    if (b.kind === "deploy") {
+      // the deploy flow may already have replaced the button with "배포 중"; put it back
+      const text = deployWaitingText(p, b);
+      await safe("배포 버튼 복구", d.slack.update(b.channelId, b.messageTs, text, deployButton(b.actionId, b.sha, text)));
+    }
+    await safe("오류 안내", d.slack.ephemeral(e.channel, e.user, `처리 중 오류가 났어요. 다시 눌러 주세요.\n> ${String((err as Error).message).slice(0, 200)}`));
   }
 }
 
-async function onMerge(d: Deps, p: Project, b: ButtonRow, e: Press) {
+async function onMerge(d: Deps, p: Project, b: ButtonRow, e: Press, stage: Stage) {
   const refuse = async (why: string, state: ButtonRow["state"] = "open") => {
     d.store.setButtonState(b.actionId, state);
     await d.slack.ephemeral(e.channel, e.user, `병합하지 않았어요: ${why}`);
@@ -53,21 +68,24 @@ async function onMerge(d: Deps, p: Project, b: ButtonRow, e: Press) {
   const m = await d.github.merge(p.repo, pr.number, b.sha);
   if (!m.merged) return refuse(`GitHub가 병합을 거절했어요: ${m.message}`);
 
-  const text = `병합됨 · <@${e.user}> · ${nowKst()} · <${pr.htmlUrl}|#${pr.number}>`;
-  await d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text));
+  // merged: record first, then tell people
+  stage.committed = true;
+  d.store.setButtonState(b.actionId, "done");
   const r = d.store.requestByPr(p.name, pr.number);
   if (r) d.store.updateRequest(r.id, { state: "merged" });
+  const text = `병합됨 · <@${e.user}> · ${nowKst()} · <${pr.htmlUrl}|#${pr.number}>`;
+  await safe("병합 메시지 갱신", d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text)));
 }
 
 const INCLUDED = (sha: string) => `이미 배포에 포함됨 · ${short(sha)}`;
 
-async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press) {
+async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press, stage: Stage) {
   const r = b.requestId ? d.store.requestByPr(p.name, b.prNumber ?? -1) ?? undefined : undefined;
   const thread = r ? r.threadTs : b.messageTs;
-  const say = (text: string) => d.slack.post(b.channelId, thread, text);
+  const say = (text: string) => safe("배포 결과 알림", d.slack.post(b.channelId, thread, text));
   const finishButton = async (state: ButtonRow["state"], text: string) => {
     d.store.setButtonState(b.actionId, state);
-    await d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text));
+    await safe("배포 버튼 갱신", d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text)));
   };
 
   // 배포 직전 재확인: PR로 병합된 커밋이어야 함 (main 우회 푸시 방지)
@@ -78,26 +96,34 @@ async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press) {
     return;
   }
 
-  await d.slack.update(b.channelId, b.messageTs, `배포 중 · ${p.name} ${short(b.sha)} · <@${e.user}>`, doneBlocks(`배포 중 · ${p.name} ${short(b.sha)} · <@${e.user}>`));
-  await say(`배포 시작 · ${p.name} ${short(b.sha)}`);
+  // before the deploy: errors here re-open the button (onButton's catch puts it back)
+  const busyText = `배포 중 · ${p.name} ${short(b.sha)} · <@${e.user}>`;
+  await d.slack.update(b.channelId, b.messageTs, busyText, doneBlocks(busyText));
+  await d.slack.post(b.channelId, thread, `배포 시작 · ${p.name} ${short(b.sha)}`);
+
   const out = await d.deployer.deploy(p.deployProject, b.sha);
+  if (out.result === "busy") {
+    // nothing ran: offer the same button again
+    d.store.setButtonState(b.actionId, "open");
+    const text = deployWaitingText(p, b);
+    await safe("배포 버튼 복구", d.slack.update(b.channelId, b.messageTs, text, deployButton(b.actionId, b.sha, text)));
+    await safe("안내", d.slack.ephemeral(e.channel, e.user, "다른 배포 진행 중이에요. 잠시 뒤 다시 눌러 주세요."));
+    return;
+  }
+  stage.committed = true;
 
   switch (out.result) {
     case "deployed": {
-      await finishButton("done", `배포 완료 · ${p.name} ${short(b.sha)} · <@${e.user}> · ${nowKst()}`);
-      await say(`배포 완료 · ${p.name} ${short(b.sha)} · ${p.siteUrl}`);
+      d.store.setButtonState(b.actionId, "done");
       await completeIncluded(d, p, out.previous, b);
       await supersedeOlder(d, p, b);
+      await finishButton("done", `배포 완료 · ${p.name} ${short(b.sha)} · <@${e.user}> · ${nowKst()}`);
+      await say(`배포 완료 · ${p.name} ${short(b.sha)} · ${p.siteUrl}`);
       return;
     }
     case "already_deployed":
     case "stale":
       await finishButton("superseded", INCLUDED(b.sha));
-      return;
-    case "busy":
-      d.store.setButtonState(b.actionId, "open");
-      await d.slack.update(b.channelId, b.messageTs, `배포 대기 · ${p.name} ${short(b.sha)}`);
-      await d.slack.ephemeral(e.channel, e.user, "다른 배포 진행 중이에요. 잠시 뒤 다시 눌러 주세요.");
       return;
     case "rejected":
     case "preflight_failed":
@@ -128,8 +154,10 @@ async function completeIncluded(d: Deps, p: Project, previous: string | null, b:
     const r = d.store.requestByPr(p.name, n);
     if (!r || r.state === "deployed") continue;
     d.store.updateRequest(r.id, { state: "deployed" });
-    await d.jira.transitionIfIn(r.jiraKey, ["검토 중"], "완료").catch((err) => log("지라 완료 이동 실패", err));
-    if (r.threadTs !== b.messageTs && r.id !== b.requestId) await d.slack.post(r.channelId, r.threadTs, `배포에 포함됨 · ${p.name} ${short(b.sha)}`);
+    await safe("지라 완료 이동", d.jira.transitionIfIn(r.jiraKey, ["검토 중"], "완료"));
+    if (r.threadTs !== b.messageTs && r.id !== b.requestId) {
+      await safe("포함 알림", d.slack.post(r.channelId, r.threadTs, `배포에 포함됨 · ${p.name} ${short(b.sha)}`));
+    }
   }
 }
 
@@ -138,6 +166,6 @@ async function supersedeOlder(d: Deps, p: Project, b: ButtonRow) {
   for (const old of d.store.openDeployButtonsBefore(p.name, b.actionId)) {
     d.store.setButtonState(old.actionId, "superseded");
     const text = INCLUDED(old.sha);
-    await d.slack.update(old.channelId, old.messageTs, text, doneBlocks(text));
+    await safe("이전 배포 버튼 정리", d.slack.update(old.channelId, old.messageTs, text, doneBlocks(text)));
   }
 }

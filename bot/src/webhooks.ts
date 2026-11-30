@@ -40,11 +40,16 @@ const log = (msg: string, e?: unknown) => console.error(`[webhooks] ${msg}`, e i
 
 export function createServer(cfg: Config, handlers: WebhookHandlers): Server {
   return httpServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://local");
     const reply = (status: number, text = "") => {
       if (!res.headersSent) res.writeHead(status, { "Content-Type": "text/plain" });
       res.end(text);
     };
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://local");
+    } catch {
+      return reply(400); // a malformed path must not crash the process
+    }
 
     if (req.method === "GET" && url.pathname === "/slackbot/healthz") return reply(200, "ok");
 

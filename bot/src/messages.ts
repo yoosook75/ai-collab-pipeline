@@ -24,3 +24,6 @@ export function deployButton(actionId: string, sha: string, text: string): unkno
 
 /** Replaces a button message once it is used, so it cannot be pressed again. */
 export const doneBlocks = (text: string): unknown[] => [section(text)];
+
+/** Escapes text from outside (AI, PR titles, Jira) so it cannot ping (<!channel>) or hide links (<url|label>). */
+export const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

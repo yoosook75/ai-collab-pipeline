@@ -1,5 +1,9 @@
 /** In-memory stand-ins for Slack, Jira, GitHub and the deployer, shared by the flow tests. */
 import { Store } from "../src/store.ts";
+import { timing } from "../src/flows/github-events.ts";
+
+// no real waiting between GitHub index retries in tests
+timing.pushRetryDelaysMs = [0, 0, 0, 0];
 import type { Config, Project } from "../src/config.ts";
 import type { Deps } from "../src/deps.ts";
 import type { DeployOutcome } from "../src/deployer.ts";
@@ -19,13 +23,25 @@ export class FakeSlack {
   posts: { channel: string; threadTs: string | null; text: string; blocks?: unknown[]; ts: string }[] = [];
   updates: { channel: string; ts: string; text: string; blocks?: unknown[] }[] = [];
   ephemerals: { channel: string; user: string; text: string }[] = [];
+  failPosts = 0;
+  failUpdates = 0;
   private n = 100;
   async post(channel: string, threadTs: string | null, text: string, blocks?: unknown[]) {
+    if (this.failPosts > 0) { this.failPosts--; throw new Error("slack rate limited"); }
     const ts = `${++this.n}.000`;
     this.posts.push({ channel, threadTs, text, blocks, ts });
     return ts;
   }
-  async update(channel: string, ts: string, text: string, blocks?: unknown[]) { this.updates.push({ channel, ts, text, blocks }); }
+  async update(channel: string, ts: string, text: string, blocks?: unknown[]) {
+    if (this.failUpdates > 0) { this.failUpdates--; throw new Error("slack rate limited"); }
+    this.updates.push({ channel, ts, text, blocks });
+  }
+  /** blocks the message shows now (last update wins; an update without blocks shows none) */
+  currentBlocks(ts: string): unknown[] | undefined {
+    const u = this.updates.filter((x) => x.ts === ts).at(-1);
+    return u ? u.blocks : this.posts.find((p) => p.ts === ts)?.blocks;
+  }
+  hasButton(ts: string) { return JSON.stringify(this.currentBlocks(ts) ?? []).includes('"type":"button"'); }
   async ephemeral(channel: string, user: string, text: string) { this.ephemerals.push({ channel, user, text }); }
   texts() { return this.posts.map((p) => p.text).join("\n"); }
 }
@@ -80,12 +96,16 @@ export class FakeGitHub {
     if (!p) throw new Error(`no pr ${pr}`);
     return p;
   }
-  async checks(_repo: string, _sha: string, _required: string[]) { return this.checkResult; }
+  checksBySha = new Map<string, CheckSummary>();
+  async checks(_repo: string, sha: string, _required: string[]) { return this.checksBySha.get(sha) ?? this.checkResult; }
   async merge(_repo: string, pr: number, sha: string) {
     this.merges.push({ pr, sha });
     return this.mergeResult;
   }
+  /** number of isMergedPrCommit calls that answer "not found" before the real answer (GitHub index lag) */
+  indexLag = 0;
   async isMergedPrCommit(_repo: string, sha: string) {
+    if (this.indexLag > 0) { this.indexLag--; return { ok: false, prNumbers: [] }; }
     const prNumbers = this.mergedPrCommits.get(sha) ?? [];
     return { ok: prNumbers.length > 0, prNumbers };
   }

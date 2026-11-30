@@ -2,7 +2,7 @@
 import { projectByChannel, type Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
 import { isAllowedSlackUser, log, type Deps } from "../deps.ts";
-import { stripMention, summarize } from "../messages.ts";
+import { doneBlocks, stripMention, summarize } from "../messages.ts";
 
 export async function onMention(
   d: Deps,
@@ -71,17 +71,33 @@ export async function onThreadReply(
   const text = stripMention(e.text);
   if (!text) return;
 
-  if (r.state === "asking" && r.issueNumber) {
-    await d.github.comment(p.repo, r.issueNumber, `**사용자 답변** (슬랙)\n\n${text}`);
-    await d.github.dispatch(p.repo, { issue: r.issueNumber, instruction: `사용자 답변: ${text}`, jiraKey: r.jiraKey });
-    d.store.updateRequest(r.id, { state: "started" });
+  // the AI asked (on the issue, or on the PR while changing it): the answer goes where it asked, and a PR stays a PR
+  if (r.state === "asking" && (r.prNumber || r.issueNumber)) {
+    const target = (r.prNumber ?? r.issueNumber)!;
+    await d.github.comment(p.repo, target, `**사용자 답변** (슬랙)\n\n${text}`);
+    await d.github.dispatch(p.repo, { issue: target, instruction: `사용자 답변: ${text}`, jiraKey: r.jiraKey });
+    d.store.updateRequest(r.id, { state: r.prNumber ? "pr_open" : "started" });
     await d.slack.post(e.channel, e.threadTs, "답변 전달 · AI 작업 다시 시작");
     return;
   }
   if (r.state === "pr_open" && r.prNumber) {
+    // the PR is about to change: the current [병합] button no longer stands for what will be merged
+    for (const b of d.store.buttonsForPr(p.name, r.prNumber, "merge")) {
+      if (b.state !== "open") continue;
+      d.store.setButtonState(b.actionId, "superseded");
+      await d.slack.update(b.channelId, b.messageTs, "수정 작업 중 · 새 커밋 검사가 끝나면 버튼이 다시 와요", doneBlocks("수정 작업 중 · 새 커밋 검사가 끝나면 버튼이 다시 와요"));
+    }
     await d.github.comment(p.repo, r.prNumber, `**수정 요청** (슬랙)\n\n${text}`);
     await d.github.dispatch(p.repo, { issue: r.prNumber, instruction: `PR #${r.prNumber} 수정 요청: ${text}`, jiraKey: r.jiraKey });
     await d.slack.post(e.channel, e.threadTs, "수정 작업 시작");
+    return;
+  }
+  // the last AI run failed or ended without a PR/question: a reply tries again
+  if (r.state === "failed") {
+    if (!r.issueNumber) return startRequest(d, p, r, text);
+    await d.github.dispatch(p.repo, { issue: r.issueNumber, instruction: `다시 시도: ${text}`, jiraKey: r.jiraKey });
+    d.store.updateRequest(r.id, { state: "started" });
+    await d.slack.post(e.channel, e.threadTs, "AI 작업 다시 시작");
     return;
   }
   if (r.state === "started") {
