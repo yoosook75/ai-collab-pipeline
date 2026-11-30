@@ -19,6 +19,13 @@ describe("onMention", () => {
     expect(slack.texts()).toContain("DSK-1 등록 · AI 작업 시작");
   });
 
+  it("a ticket that starts in 아이디어 still moves to 진행 중, then 검토 중 when the PR opens", async () => {
+    const { deps, jira } = makeDeps();
+    jira.initialStatus = "아이디어";
+    await onMention(deps, mention());
+    expect(jira.status("DSK-1")).toBe("진행 중");
+  });
+
   it("message without mention is ignored (thread reply of unknown thread)", async () => {
     const { deps, slack, jira } = makeDeps();
     await onThreadReply(deps, { channel: "C1", user: ME, threadTs: "999.000", text: "그냥 메모" });

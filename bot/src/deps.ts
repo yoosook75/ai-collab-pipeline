@@ -28,3 +28,6 @@ export const isAllowedSlackUser = (d: Deps, user: string) => d.cfg.allowedSlackU
 
 export const log = (msg: string, e?: unknown) =>
   console.error(`[bot] ${msg}`, e instanceof Error ? e.message : (e ?? ""));
+
+/** Jira statuses that mean "not picked up yet" (DSK's board puts new tickets in 아이디어, others in 해야 할 일). */
+export const NOT_STARTED = ["아이디어", "해야 할 일"];

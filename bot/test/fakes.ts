@@ -50,11 +50,13 @@ export class FakeJira {
   issues = new Map<string, { summary: string; status: string; assignee: string | null }>();
   comments: { key: string; text: string }[] = [];
   failCreate = false;
+  /** status a freshly created ticket lands in (DSK's board puts new tickets in "아이디어") */
+  initialStatus = "해야 할 일";
   private n = 0;
   async createIssue(projectKey: string, summary: string, _d: string) {
     if (this.failCreate) throw new Error("Jira POST /rest/api/3/issue → 500");
     const key = `${projectKey}-${++this.n}`;
-    this.issues.set(key, { summary, status: "해야 할 일", assignee: null });
+    this.issues.set(key, { summary, status: this.initialStatus, assignee: null });
     return key;
   }
   async getIssue(key: string) {
