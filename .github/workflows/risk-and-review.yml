@@ -20,7 +20,7 @@ jobs:
     steps:
       # Scripts and the notify action come from the BASE commit, never from the PR,
       # so a PR cannot rewrite its own risk classification.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
