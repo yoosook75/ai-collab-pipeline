@@ -5,9 +5,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
-# runs as the unprivileged "node" user; /data holds the SQLite record, /config and /secrets are mounted read-only
-RUN mkdir -p /data && chown node:node /data
-USER node
+# runs as an unprivileged "bot" user with the same uid as the host account (1500) that owns the secret files;
+# ssh needs a passwd entry for its uid. /data holds the SQLite record, /config and /secrets are mounted read-only.
+RUN addgroup -g 1500 bot && adduser -D -H -u 1500 -G bot bot && mkdir -p /data && chown bot:bot /data
+USER bot
 VOLUME ["/data"]
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
