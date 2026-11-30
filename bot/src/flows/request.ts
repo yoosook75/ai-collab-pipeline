@@ -42,7 +42,7 @@ export async function startRequest(d: Deps, p: Project, r: RequestRow, instructi
   try {
     const issue = await d.github.createIssue(
       p.repo,
-      `${r.jiraKey} ${summarize(instruction)}`,
+      `${r.jiraKey} ${summarize(instruction.split("\n")[0].trim())}`,
       `지라: ${jiraUrl}\n\n## 요청\n${instruction}\n\n_슬랙에서 맡긴 일입니다. 진행 상황은 슬랙 스레드로 전달됩니다._`,
     );
     d.store.updateRequest(r.id, { issueNumber: issue, state: "started" });
