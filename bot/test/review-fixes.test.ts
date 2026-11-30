@@ -163,3 +163,26 @@ describe("M5↑: a malformed request URL does not crash the server", () => {
     server.close();
   });
 });
+
+describe("live: duplicate [병합] buttons", () => {
+  it("workflow_run and check_suite arriving together post one button", async () => {
+    const ctx = await withPr();
+    await Promise.all([
+      onGithubEvent(ctx.deps, "workflow_run", ciDone(), PROJECT),
+      onGithubEvent(ctx.deps, "check_suite", { action: "completed", check_suite: { head_sha: SHA1, pull_requests: [{ number: 6 }] } }, PROJECT),
+    ]);
+    expect(ctx.store.buttonsForPr("deskora", 6, "merge").filter((b) => b.state === "open")).toHaveLength(1);
+    expect(ctx.slack.posts.filter((p) => p.blocks)).toHaveLength(1);
+  });
+
+  it("after a merge, other open merge buttons of that PR are closed", async () => {
+    const ctx = await withPr();
+    await onGithubEvent(ctx.deps, "workflow_run", ciDone(), PROJECT);
+    const first = ctx.store.buttonsForPr("deskora", 6, "merge")[0];
+    // an older duplicate left over from before the fix
+    ctx.store.addButton({ ...first, actionId: "merge:dup", messageTs: "999.000" });
+    await press(ctx, first.actionId);
+    expect(ctx.store.button("merge:dup")!.state).toBe("superseded");
+    expect(ctx.slack.hasButton("999.000")).toBe(false);
+  });
+});
