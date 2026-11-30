@@ -59,8 +59,85 @@ async function onMerge(d: Deps, p: Project, b: ButtonRow, e: Press) {
   if (r) d.store.updateRequest(r.id, { state: "merged" });
 }
 
-// [배포 승인] — implemented in Task 7.
-async function onDeploy(d: Deps, _p: Project, b: ButtonRow, e: Press) {
-  d.store.setButtonState(b.actionId, "open");
-  await d.slack.ephemeral(e.channel, e.user, "배포 버튼은 아직 준비 중이에요.");
+const INCLUDED = (sha: string) => `이미 배포에 포함됨 · ${short(sha)}`;
+
+async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press) {
+  const r = b.requestId ? d.store.requestByPr(p.name, b.prNumber ?? -1) ?? undefined : undefined;
+  const thread = r ? r.threadTs : b.messageTs;
+  const say = (text: string) => d.slack.post(b.channelId, thread, text);
+  const finishButton = async (state: ButtonRow["state"], text: string) => {
+    d.store.setButtonState(b.actionId, state);
+    await d.slack.update(b.channelId, b.messageTs, text, doneBlocks(text));
+  };
+
+  // 배포 직전 재확인: PR로 병합된 커밋이어야 함 (main 우회 푸시 방지)
+  const merged = await d.github.isMergedPrCommit(p.repo, b.sha);
+  if (!merged.ok) {
+    await finishButton("failed", `배포 안 함 · ${short(b.sha)}는 PR 병합 커밋이 아니에요`);
+    await d.slack.ephemeral(e.channel, e.user, "PR로 병합된 커밋이 아니라 배포하지 않았어요.");
+    return;
+  }
+
+  await d.slack.update(b.channelId, b.messageTs, `배포 중 · ${p.name} ${short(b.sha)} · <@${e.user}>`, doneBlocks(`배포 중 · ${p.name} ${short(b.sha)} · <@${e.user}>`));
+  await say(`배포 시작 · ${p.name} ${short(b.sha)}`);
+  const out = await d.deployer.deploy(p.deployProject, b.sha);
+
+  switch (out.result) {
+    case "deployed": {
+      await finishButton("done", `배포 완료 · ${p.name} ${short(b.sha)} · <@${e.user}> · ${nowKst()}`);
+      await say(`배포 완료 · ${p.name} ${short(b.sha)} · ${p.siteUrl}`);
+      await completeIncluded(d, p, out.previous, b);
+      await supersedeOlder(d, p, b);
+      return;
+    }
+    case "already_deployed":
+    case "stale":
+      await finishButton("superseded", INCLUDED(b.sha));
+      return;
+    case "busy":
+      d.store.setButtonState(b.actionId, "open");
+      await d.slack.update(b.channelId, b.messageTs, `배포 대기 · ${p.name} ${short(b.sha)}`);
+      await d.slack.ephemeral(e.channel, e.user, "다른 배포 진행 중이에요. 잠시 뒤 다시 눌러 주세요.");
+      return;
+    case "rejected":
+    case "preflight_failed":
+    case "build_failed":
+      await finishButton("failed", `배포 안 됨 · ${short(b.sha)} (${out.result})`);
+      await say(`배포 안 됨 (${out.result}) · 사이트는 그대로예요.\n> ${out.detail}`);
+      return;
+    case "rolled_back":
+      await finishButton("failed", `배포 실패 · 되돌림 완료 · ${short(b.sha)}`);
+      await say(`배포 실패 → 이전 버전으로 되돌렸어요. 사이트는 정상이에요.\n> ${out.detail}`);
+      return;
+    default: // rollback_failed, interrupted, unreachable
+      await finishButton("failed", `배포 실패 · ${short(b.sha)} (${out.result})`);
+      await say(`🚨 바로 확인 필요 · 배포 결과 ${out.result}\n> ${out.detail}`);
+  }
+}
+
+/** Every merged PR that went out with this deploy: request → deployed, Jira 검토 중 → 완료. */
+async function completeIncluded(d: Deps, p: Project, previous: string | null, b: ButtonRow) {
+  let prs: number[] = [];
+  try {
+    prs = await d.github.prsInRange(p.repo, previous, b.sha);
+  } catch (err) {
+    log("배포 포함 PR 조회 실패", err);
+  }
+  if (b.prNumber && !prs.includes(b.prNumber)) prs.push(b.prNumber);
+  for (const n of prs) {
+    const r = d.store.requestByPr(p.name, n);
+    if (!r || r.state === "deployed") continue;
+    d.store.updateRequest(r.id, { state: "deployed" });
+    await d.jira.transitionIfIn(r.jiraKey, ["검토 중"], "완료").catch((err) => log("지라 완료 이동 실패", err));
+    if (r.threadTs !== b.messageTs && r.id !== b.requestId) await d.slack.post(r.channelId, r.threadTs, `배포에 포함됨 · ${p.name} ${short(b.sha)}`);
+  }
+}
+
+/** Deploy buttons created before this one point at older main commits; they are now part of what is live. */
+async function supersedeOlder(d: Deps, p: Project, b: ButtonRow) {
+  for (const old of d.store.openDeployButtonsBefore(p.name, b.actionId)) {
+    d.store.setButtonState(old.actionId, "superseded");
+    const text = INCLUDED(old.sha);
+    await d.slack.update(old.channelId, old.messageTs, text, doneBlocks(text));
+  }
 }

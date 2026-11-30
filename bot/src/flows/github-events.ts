@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
 import { log, type Deps } from "../deps.ts";
-import { mergeButton, short } from "../messages.ts";
+import { deployButton, mergeButton, short } from "../messages.ts";
 
 const JIRA_KEY = /\b([A-Z][A-Z0-9]+-\d+)\b/;
 
@@ -78,6 +78,23 @@ async function onWorkflowRun(d: Deps, p: Project, run: any) {
   for (const pr of run.pull_requests ?? []) await evaluateChecks(d, p, pr.number, run.head_sha);
 }
 
+/** main moved: if it is a merged PR's merge commit, offer [배포 승인]; a direct push only gets a warning. */
+async function onPush(d: Deps, p: Project, payload: any) {
+  if (payload.ref !== "refs/heads/main" || payload.deleted || !/^[0-9a-f]{40}$/.test(String(payload.after))) return;
+  const sha: string = payload.after;
+  const { ok, prNumbers } = await d.github.isMergedPrCommit(p.repo, sha);
+  if (!ok) {
+    await d.slack.post(p.slackChannelId, null, `⚠️ main 직접 푸시 감지 · ${p.name} ${short(sha)}
+PR을 거치지 않은 커밋이라 배포 버튼을 만들지 않아요.`);
+    return;
+  }
+  const r = prNumbers.map((n) => d.store.requestByPr(p.name, n)).find(Boolean);
+  const actionId = `deploy:${randomUUID()}`;
+  const text = `배포 대기 · ${p.name} ${short(sha)} (PR #${prNumbers.join(", #")})`;
+  const ts = await d.slack.post(r ? r.channelId : p.slackChannelId, r ? r.threadTs : null, text, deployButton(actionId, sha, text));
+  d.store.addButton({ actionId, kind: "deploy", project: p.name, requestId: r?.id ?? null, prNumber: prNumbers[0], sha, state: "open", channelId: r ? r.channelId : p.slackChannelId, messageTs: ts });
+}
+
 export async function onGithubEvent(d: Deps, event: string, payload: any, p: Project): Promise<void> {
   switch (event) {
     case "pull_request":
@@ -94,6 +111,8 @@ export async function onGithubEvent(d: Deps, event: string, payload: any, p: Pro
       return;
     case "issue_comment":
       return onIssueComment(d, p, payload);
+    case "push":
+      return onPush(d, p, payload);
     default:
       return;
   }

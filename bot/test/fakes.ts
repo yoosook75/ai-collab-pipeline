@@ -64,7 +64,7 @@ export class FakeGitHub {
   merges: { pr: number; sha: string }[] = [];
   prs = new Map<number, PrInfo>();
   checkResult: CheckSummary = { state: "success", failed: [] };
-  mergeResult = { merged: true, sha: "m".repeat(40), message: "merged" };
+  mergeResult: { merged: boolean; sha: string | null; message: string } = { merged: true, sha: "m".repeat(40), message: "merged" };
   mergedPrCommits = new Map<string, number[]>();
   range: number[] = [];
   private n = 0;

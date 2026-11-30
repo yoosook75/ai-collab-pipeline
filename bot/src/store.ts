@@ -156,6 +156,13 @@ export class Store {
     return (this.db.prepare("SELECT * FROM buttons WHERE project = ? AND kind = 'deploy' AND state = 'open' ORDER BY rowid").all(project) as Row[]).map((r) => toButton(r)!);
   }
 
+  /** Open deploy buttons of the project created before `actionId` (i.e. for older main commits). */
+  openDeployButtonsBefore(project: string, actionId: string): ButtonRow[] {
+    return (this.db
+      .prepare("SELECT * FROM buttons WHERE project = ? AND kind = 'deploy' AND state = 'open' AND rowid < (SELECT rowid FROM buttons WHERE action_id = ?) ORDER BY rowid")
+      .all(project, actionId) as Row[]).map((r) => toButton(r)!);
+  }
+
   close(): void {
     this.db.close();
   }
