@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
-import { log, type Deps } from "../deps.ts";
+import { log, NOT_STARTED, type Deps } from "../deps.ts";
 import { deployButton, esc, mergeButton, short } from "../messages.ts";
 
 /** Waits between "is this a merged PR commit?" lookups after a push (GitHub indexes merges with a delay). */
@@ -25,7 +25,7 @@ async function onPrOpened(d: Deps, p: Project, pr: any) {
   const r = findRequestForPr(d, p, pr);
   if (!r) return;
   d.store.updateRequest(r.id, { prNumber: pr.number, state: "pr_open" });
-  await d.jira.transitionIfIn(r.jiraKey, ["해야 할 일", "진행 중"], "검토 중").catch((e) => log("지라 상태 이동 실패", e));
+  await d.jira.transitionIfIn(r.jiraKey, [...NOT_STARTED, "진행 중"], "검토 중").catch((e) => log("지라 상태 이동 실패", e));
   await d.slack.post(r.channelId, r.threadTs, `PR 올라옴 · <${pr.html_url}|#${pr.number} ${esc(String(pr.title ?? ""))}>\n검사 중…`);
 }
 

@@ -1,7 +1,7 @@
 /** Slack mention → Jira ticket → GitHub issue → AI run; thread replies → answers or change requests. */
 import { projectByChannel, type Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
-import { isAllowedSlackUser, log, type Deps } from "../deps.ts";
+import { isAllowedSlackUser, log, NOT_STARTED, type Deps } from "../deps.ts";
 import { doneBlocks, stripMention, summarize } from "../messages.ts";
 
 export async function onMention(
@@ -47,7 +47,7 @@ export async function startRequest(d: Deps, p: Project, r: RequestRow, instructi
     );
     d.store.updateRequest(r.id, { issueNumber: issue, state: "started" });
     await d.github.dispatch(p.repo, { issue, instruction, jiraKey: r.jiraKey });
-    await d.jira.transitionIfIn(r.jiraKey, ["해야 할 일"], "진행 중").catch((e) => log("지라 상태 이동 실패", e));
+    await d.jira.transitionIfIn(r.jiraKey, NOT_STARTED, "진행 중").catch((e) => log("지라 상태 이동 실패", e));
     await d.slack.post(r.channelId, r.threadTs, `${r.jiraKey} 등록 · AI 작업 시작\n지라: ${jiraUrl}\nGitHub: https://github.com/${p.repo}/issues/${issue}`);
   } catch (err) {
     log("AI 작업 시작 실패", err);
