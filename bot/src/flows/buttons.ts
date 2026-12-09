@@ -124,7 +124,7 @@ async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press, stage: Stag
       await completeIncluded(d, p, out.previous, b);
       await supersedeOlder(d, p, b);
       await finishButton("done", `배포 완료 · ${p.name} ${short(b.sha)} · <@${e.user}> · ${nowKst()}`);
-      await say(`배포 완료 · ${p.name} ${short(b.sha)} · ${p.siteUrl}`);
+      await say(`*배포 완료* · ${p.name} ${short(b.sha)}\n${p.siteUrl}`);
       return;
     }
     case "already_deployed":
@@ -135,15 +135,15 @@ async function onDeploy(d: Deps, p: Project, b: ButtonRow, e: Press, stage: Stag
     case "preflight_failed":
     case "build_failed":
       await finishButton("failed", `배포 안 됨 · ${short(b.sha)} (${out.result})`);
-      await say(`배포 안 됨 (${out.result}) · 사이트는 그대로예요.\n> ${out.detail}`);
+      await say(`*배포 안 됨* (${out.result})\n사이트는 그대로예요.\n\n> ${out.detail}`);
       return;
     case "rolled_back":
       await finishButton("failed", `배포 실패 · 되돌림 완료 · ${short(b.sha)}`);
-      await say(`배포 실패 → 이전 버전으로 되돌렸어요. 사이트는 정상이에요.\n> ${out.detail}`);
+      await say(`*배포 실패 → 이전 버전으로 되돌렸어요*\n사이트는 정상이에요.\n\n> ${out.detail}`);
       return;
     default: // rollback_failed, interrupted, unreachable
       await finishButton("failed", `배포 실패 · ${short(b.sha)} (${out.result})`);
-      await say(`🚨 바로 확인 필요 · 배포 결과 ${out.result}\n> ${out.detail}`);
+      await say(`*🚨 바로 확인 필요* · 배포 결과 ${out.result}\n\n> ${out.detail}`);
   }
 }
 

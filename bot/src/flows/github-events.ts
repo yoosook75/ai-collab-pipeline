@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
 import { log, NOT_STARTED, type Deps } from "../deps.ts";
-import { deployButton, esc, mergeButton, short } from "../messages.ts";
+import { deployButton, esc, mergeButton, short, slackify } from "../messages.ts";
 
 /** Waits between "is this a merged PR commit?" lookups after a push (GitHub indexes merges with a delay). */
 export const timing = { pushRetryDelaysMs: [0, 3000, 7000, 10000] };
@@ -26,7 +26,7 @@ async function onPrOpened(d: Deps, p: Project, pr: any) {
   if (!r) return;
   d.store.updateRequest(r.id, { prNumber: pr.number, state: "pr_open" });
   await d.jira.transitionIfIn(r.jiraKey, [...NOT_STARTED, "진행 중"], "검토 중").catch((e) => log("지라 상태 이동 실패", e));
-  await d.slack.post(r.channelId, r.threadTs, `PR 올라옴 · <${pr.html_url}|#${pr.number} ${esc(String(pr.title ?? ""))}>\n검사 중…`);
+  await d.slack.post(r.channelId, r.threadTs, `*PR 올라옴* · <${pr.html_url}|#${pr.number} ${esc(String(pr.title ?? ""))}>\n\n검사 중이에요…`);
 }
 
 async function onPrSynchronize(d: Deps, p: Project, pr: any) {
@@ -67,12 +67,12 @@ async function evaluateChecksOnce(d: Deps, p: Project, prNumber: number, sha: st
   const title = `${r.jiraKey} <${pr.htmlUrl}|#${pr.number}>`;
   if (sum.state === "failure") {
     if (failurePosted) return;
-    const ts = await d.slack.post(r.channelId, r.threadTs, `검사 실패 · ${title}\n수정 필요 · 실패한 검사: ${sum.failed.join(", ")}`);
+    const ts = await d.slack.post(r.channelId, r.threadTs, `*검사 실패* · ${title}\n\n수정이 필요해요.\n실패한 검사: ${sum.failed.join(", ")}`);
     d.store.addButton({ actionId: `merge-fail:${sha}:${prNumber}`, kind: "merge", project: p.name, requestId: r.id, prNumber, sha, state: "failed", channelId: r.channelId, messageTs: ts });
     return;
   }
   const actionId = `merge:${randomUUID()}`;
-  const text = `담당자 검토 요청 · ${title}\n자동 검사 통과 · 병합 전 검토 필요 (${short(sha)})`;
+  const text = `*담당자 검토 요청* · ${title}\n\n자동 검사를 통과했어요.\n병합 전에 검토해 주세요. (${short(sha)})`;
   const ts = await d.slack.post(r.channelId, r.threadTs, text, mergeButton(actionId, text));
   d.store.addButton({ actionId, kind: "merge", project: p.name, requestId: r.id, prNumber, sha, state: "open", channelId: r.channelId, messageTs: ts });
 }
@@ -84,8 +84,8 @@ async function onIssueComment(d: Deps, p: Project, payload: any) {
   const r = d.store.requestByIssue(p.name, payload.issue?.number) ?? d.store.requestByPr(p.name, payload.issue?.number);
   if (!r) return;
   d.store.updateRequest(r.id, { state: "asking" });
-  const question = esc(body.replace(/^질문\s*[:：]?\s*/, ""));
-  await d.slack.post(r.channelId, r.threadTs, `🙋 AI 질문 (${r.jiraKey})\n${question}\n\n_이 스레드에 답을 달아 주세요._`);
+  const question = esc(slackify(body.replace(/^질문\s*[:：]?\s*/, "")));
+  await d.slack.post(r.channelId, r.threadTs, `*🙋 AI 질문* (${r.jiraKey})\n\n${question}\n\n_이 스레드에 답을 달아 주세요._`);
 }
 
 async function onWorkflowRun(d: Deps, p: Project, run: any) {
@@ -98,13 +98,13 @@ async function onWorkflowRun(d: Deps, p: Project, run: any) {
       // finished without opening a PR or asking anything: say so, and let the next reply try again
       if (r.state === "started" && !r.prNumber) {
         d.store.updateRequest(r.id, { state: "failed" });
-        await d.slack.post(r.channelId, r.threadTs, `AI 작업이 끝났지만 PR이나 질문이 없어요 (${r.jiraKey}) · ${run.html_url}\n이 스레드에 지시를 달면 다시 시도해요.`);
+        await d.slack.post(r.channelId, r.threadTs, `*AI 작업이 끝났지만 PR이나 질문이 없어요* (${r.jiraKey})\n${run.html_url}\n\n이 스레드에 지시를 달면 다시 시도해요.`);
       }
       return;
     }
     // a failed run: a request with a PR stays on its PR, one without becomes retryable
     d.store.updateRequest(r.id, { state: r.prNumber ? "pr_open" : "failed" });
-    await d.slack.post(r.channelId, r.threadTs, `⚠️ AI 작업 실패 (${r.jiraKey}) · ${run.html_url}\n이 스레드에 다시 지시를 달면 이어서 시도해요.`);
+    await d.slack.post(r.channelId, r.threadTs, `*⚠️ AI 작업 실패* (${r.jiraKey})\n${run.html_url}\n\n이 스레드에 다시 지시를 달면 이어서 시도해요.`);
     return;
   }
   for (const pr of run.pull_requests ?? []) await evaluateChecks(d, p, pr.number, run.head_sha);
@@ -122,13 +122,13 @@ async function onPush(d: Deps, p: Project, payload: any) {
     if (found.ok) break;
   }
   if (!found.ok) {
-    await d.slack.post(p.slackChannelId, null, `⚠️ main 직접 푸시 감지 · ${p.name} ${short(sha)}\nPR을 거치지 않은 커밋이라 배포 버튼을 만들지 않아요.`);
+    await d.slack.post(p.slackChannelId, null, `*⚠️ main 직접 푸시 감지* · ${p.name} ${short(sha)}\n\nPR을 거치지 않은 커밋이에요.\n그래서 배포 버튼을 만들지 않아요.`);
     return;
   }
   const { prNumbers } = found;
   const r = prNumbers.map((n) => d.store.requestByPr(p.name, n)).find(Boolean);
   const actionId = `deploy:${randomUUID()}`;
-  const text = `배포 대기 · ${p.name} ${short(sha)} (PR #${prNumbers.join(", #")})`;
+  const text = `*배포 대기* · ${p.name} ${short(sha)} (PR #${prNumbers.join(", #")})`;
   const ts = await d.slack.post(r ? r.channelId : p.slackChannelId, r ? r.threadTs : null, text, deployButton(actionId, sha, text));
   d.store.addButton({ actionId, kind: "deploy", project: p.name, requestId: r?.id ?? null, prNumber: prNumbers[0], sha, state: "open", channelId: r ? r.channelId : p.slackChannelId, messageTs: ts });
 }

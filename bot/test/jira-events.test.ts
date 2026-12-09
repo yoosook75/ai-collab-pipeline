@@ -28,7 +28,7 @@ describe("onJiraEvent", () => {
     const top = slack.posts[0];
     expect(top.threadTs).toBeNull();
     expect(top.channel).toBe("C1");
-    expect(top.text).toContain("지라에서 맡긴 일 · DSK-7 상품 목록 정렬 추가");
+    expect(top.text).toContain("*지라에서 맡긴 일* · DSK-7 상품 목록 정렬 추가");
     const r = store.requestByJiraKey("DSK-7")!;
     expect(r.threadTs).toBe(top.ts);
     expect(github.issues[0].title).toBe("DSK-7 상품 목록 정렬 추가");

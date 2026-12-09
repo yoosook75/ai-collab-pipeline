@@ -25,7 +25,7 @@ describe("main push → [배포 승인]", () => {
     const post = ctx.slack.posts.at(-1)!;
     expect(post.threadTs).toBe("500.000");
     expect(post.blocks).toBeDefined();
-    expect(post.text).toContain("배포 대기 · deskora 2222222 (PR #6)");
+    expect(post.text).toContain("*배포 대기* · deskora 2222222 (PR #6)");
     expect(deployButtons(ctx)).toEqual([expect.objectContaining({ sha: SHA2, requestId: 1, kind: "deploy" })]);
   });
 
@@ -81,7 +81,7 @@ describe("[배포 승인]", () => {
     expect(ctx.store.requestByPr("deskora", 6)!.state).toBe("deployed");
     expect(ctx.store.button(older.actionId)!.state).toBe("superseded");
     expect(ctx.slack.updates.some((u) => u.ts === older.messageTs && u.text.includes("이미 배포에 포함됨"))).toBe(true);
-    expect(ctx.slack.texts()).toContain("배포 완료 · deskora 2222222");
+    expect(ctx.slack.texts()).toContain("*배포 완료* · deskora 2222222");
   });
 
   it("deploying an older commit leaves newer deploy buttons open", async () => {

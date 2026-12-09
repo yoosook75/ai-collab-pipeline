@@ -46,7 +46,7 @@ describe("onGithubEvent", () => {
     await onGithubEvent(deps, "workflow_run", ciDone(), PROJECT);
     const withButton = slack.posts.filter((p) => p.blocks);
     expect(withButton).toHaveLength(1);
-    expect(withButton[0].text).toContain("자동 검사 통과 · 병합 전 검토 필요");
+    expect(withButton[0].text).toContain("자동 검사를 통과했어요.\n병합 전에 검토해 주세요.");
     const b = store.buttonsForPr("deskora", 6, "merge");
     expect(b).toHaveLength(1);
     expect(b[0]).toMatchObject({ sha: SHA1, state: "open", messageTs: withButton[0].ts });
@@ -92,6 +92,15 @@ describe("onGithubEvent", () => {
     expect(slack.posts.at(-1)!.text).toContain("수량 0도 허용할까요?");
     expect(store.requestByThread("C1", "500.000")!.state).toBe("asking");
     expect(jira.status("DSK-1")).toBe("진행 중");
+  });
+
+  it("ai question markdown is converted to readable slack mrkdwn", async () => {
+    const { deps, slack } = await withRequest();
+    const body = "질문: 두 가지로 읽혀요.\n## 선택지\n- **A안** 0 허용\n- **B안** 1부터";
+    await onGithubEvent(deps, "issue_comment", { action: "created", issue: { number: 1 }, comment: { body, user: { login: BOT_LOGIN } } }, PROJECT);
+    const text = slack.posts.at(-1)!.text;
+    expect(text).toContain("두 가지로 읽혀요.\n\n*선택지*\n\n• *A안* 0 허용\n\n• *B안* 1부터");
+    expect(text).not.toContain("**");
   });
 
   it("ai progress comments (not questions) and human comments are not relayed", async () => {
