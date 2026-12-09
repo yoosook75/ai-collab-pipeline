@@ -29,7 +29,7 @@ export async function onMention(
     key = await d.jira.createIssue(p.jiraKey, summarize(text), `${text}\n\n(슬랙 #${p.name} 스레드 ${e.ts}에서 요청)`);
   } catch (err) {
     log("지라 티켓 생성 실패", err);
-    await d.slack.post(e.channel, e.ts, `지라 티켓을 만들지 못했어요. 잠시 뒤 다시 요청해 주세요.\n> ${String((err as Error).message).slice(0, 200)}`);
+    await d.slack.post(e.channel, e.ts, `*지라 티켓을 만들지 못했어요.*\n잠시 뒤 다시 요청해 주세요.\n\n> ${String((err as Error).message).slice(0, 200)}`);
     return;
   }
   const r = d.store.createRequest({ project: p.name, channelId: e.channel, threadTs: e.ts, jiraKey: key });
@@ -48,11 +48,11 @@ export async function startRequest(d: Deps, p: Project, r: RequestRow, instructi
     d.store.updateRequest(r.id, { issueNumber: issue, state: "started" });
     await d.github.dispatch(p.repo, { issue, instruction, jiraKey: r.jiraKey });
     await d.jira.transitionIfIn(r.jiraKey, NOT_STARTED, "진행 중").catch((e) => log("지라 상태 이동 실패", e));
-    await d.slack.post(r.channelId, r.threadTs, `${r.jiraKey} 등록 · AI 작업 시작\n지라: ${jiraUrl}\nGitHub: https://github.com/${p.repo}/issues/${issue}`);
+    await d.slack.post(r.channelId, r.threadTs, `*${r.jiraKey} 등록 · AI 작업 시작*\n\n• 지라: ${jiraUrl}\n\n• GitHub: https://github.com/${p.repo}/issues/${issue}`);
   } catch (err) {
     log("AI 작업 시작 실패", err);
     d.store.updateRequest(r.id, { state: "failed" });
-    await d.slack.post(r.channelId, r.threadTs, `AI 작업을 시작하지 못했어요 (${r.jiraKey}).\n> ${String((err as Error).message).slice(0, 200)}`);
+    await d.slack.post(r.channelId, r.threadTs, `*AI 작업을 시작하지 못했어요* (${r.jiraKey})\n\n> ${String((err as Error).message).slice(0, 200)}`);
   }
 }
 

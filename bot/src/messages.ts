@@ -25,5 +25,38 @@ export function deployButton(actionId: string, sha: string, text: string): unkno
 /** Replaces a button message once it is used, so it cannot be pressed again. */
 export const doneBlocks = (text: string): unknown[] => [section(text)];
 
+const LIST_ITEM = /^\s*(•|\d+[.)])\s/;
+const HEADING = /^\*[^*\n]+\*$/;
+
+/**
+ * Markdown written by the AI → Slack mrkdwn that reads well: *bold* (not **bold**), headings as bold lines
+ * with a blank line above, "•" bullets, and a blank line between list items. Code blocks are left alone.
+ */
+export function slackify(text: string): string {
+  const out: string[] = [];
+  let inCode = false;
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (raw.trim().startsWith("```")) {
+      inCode = !inCode;
+      out.push(raw);
+      continue;
+    }
+    if (inCode) {
+      out.push(raw);
+      continue;
+    }
+    let line = raw
+      .replace(/\*\*(.+?)\*\*/g, "*$1*")
+      .replace(/__(.+?)__/g, "*$1*")
+      .replace(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/, (_, t: string) => `*${t.replace(/\*/g, "")}*`)
+      .replace(/^(\s*)[-*]\s+/, "$1• ");
+    line = line.trimEnd();
+    const needsGap = line !== "" && (HEADING.test(line.trim()) || LIST_ITEM.test(line));
+    if (needsGap && out.length > 0 && out[out.length - 1] !== "") out.push("");
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Escapes text from outside (AI, PR titles, Jira) so it cannot ping (<!channel>) or hide links (<url|label>). */
 export const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

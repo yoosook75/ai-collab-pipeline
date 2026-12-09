@@ -28,7 +28,7 @@ export async function onJiraEvent(d: Deps, payload: any): Promise<void> {
 
   const summary: string = payload.issue?.fields?.summary ?? key;
   const description = adfToText(payload.issue?.fields?.description).trim();
-  const ts = await d.slack.post(p.slackChannelId, null, `지라에서 맡긴 일 · ${key} ${esc(summary)}\n${d.jira.issueUrl(key)}`);
+  const ts = await d.slack.post(p.slackChannelId, null, `*지라에서 맡긴 일* · ${key} ${esc(summary)}\n${d.jira.issueUrl(key)}`);
   const r = d.store.createRequest({ project: p.name, channelId: p.slackChannelId, threadTs: ts, jiraKey: key });
   await startRequest(d, p, r, description ? `${summary}\n\n${description}` : summary);
 }
