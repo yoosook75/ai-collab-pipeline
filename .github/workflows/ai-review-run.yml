@@ -38,7 +38,7 @@ jobs:
       MARKER: "<!-- acp-risk-summary -->"
     steps:
       # PR code is read only, never executed (restrict_untrusted_prs stays on).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/pull/${{ inputs.pr }}/head
           fetch-depth: 0
