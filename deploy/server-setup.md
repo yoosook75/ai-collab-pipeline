@@ -109,7 +109,7 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
    - `docker restart`, `docker compose restart`는 쓰지 않음
 5. 확인: 모든 사이트에 `curl -sI https://<도메인>/` → 200/30x
 
-감시: `uptime` 워크플로가 10분마다 이 프로젝트(`/up`)와 기존 사이트(비밀값 `EXTRA_UPTIME_URLS`, 한 줄에 하나)를 밖에서 확인하고,
+감시: `uptime` 워크플로가 10분마다 이 프로젝트(`/up`)와 기존 사이트(저장소 변수 `EXTRA_UPTIME_URLS`, 한 줄에 하나. VPS 4에 사이트를 직접 올리거나 내릴 때 고침)를 밖에서 확인하고,
 이상이 있으면 디스코드 `#ops-alerts`로 알립니다.
 
 나중에 더 분리하려면: 메인 Caddyfile에 `import` 한 줄만 두고 이 프로젝트 블록을 별도 파일로 옮깁니다.

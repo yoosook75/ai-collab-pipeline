@@ -1,9 +1,10 @@
 name: uptime
 
 # External check: an app cannot report its own outage, so GitHub checks it from outside.
-# Targets: this project's staging/production (/up) and, from the EXTRA_UPTIME_URLS secret
-# (one URL per line), the other sites that share the same Caddy reverse proxy.
-# Secret values are masked in public run logs.
+# Targets: this project's staging/production (/up) and, from the EXTRA_UPTIME_URLS repository variable
+# (one URL per line), the other sites on VPS 4 that share the same Caddy reverse proxy.
+# A variable, not a secret: site addresses are not secret, and the list must be readable to keep it right.
+# Customer hostings on VPS 6 are not listed here: MANAGER enrolls and retires them by itself.
 
 on:
   schedule:
@@ -26,7 +27,7 @@ jobs:
         env:
           STAGING_URL: ${{ vars.STAGING_URL }}
           PROD_URL: ${{ vars.PROD_URL }}
-          EXTRA: ${{ secrets.EXTRA_UPTIME_URLS }}
+          EXTRA: ${{ vars.EXTRA_UPTIME_URLS }}
         run: |
           targets=()
           [ -n "$STAGING_URL" ] && targets+=("$STAGING_URL/up")
