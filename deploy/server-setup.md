@@ -211,3 +211,27 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
 - 강제 명령 모드: `app_deploy.py --ssh`는 `SSH_ORIGINAL_COMMAND`의 `deploy <프로젝트> <커밋>`만 받음 (봇용 SSH 키 연결은 계획 2)
 - 손으로 되돌리기: `docker tag deskora-api:deploy-backup api-api && docker tag deskora-web:deploy-backup api-web` → `sudo -u deskora git -C /opt/apps/deskora-shopping-mall/api reset --hard <이전 커밋>` → `docker compose -p api --project-directory … -f compose.yaml -f compose.override.yaml up -d --no-build api web`
 - 테스트: `python -m unittest deploy/ops/test_app_deploy.py`
+
+## 슬랙 봇 #manager (MANAGER 조회·승인 요청)
+
+설계: trueway-web-starter `docs/superpowers/specs/2026-12-21-manager-slack-ai-design.md`. 봇은 `#manager`에서 @ai 멘션을 받아 Claude Code(도구 없음)로 의도만 뽑고, MANAGER 봇 입구 `/api/bot/*`에 묻습니다. 바꾸는 일은 승인 요청만 만들고, 실행은 MANAGER [승인] 화면에서만 합니다.
+
+준비 (각각 대표 승인 뒤에):
+1. VPS 4에 내부 네트워크 만들기 (MANAGER INSTALL.md "Slack @ai 봇 입구"와 같은 것): `docker network create --internal --subnet 172.31.250.0/29 tw-bot`
+2. MANAGER를 봇 입구가 있는 버전으로 배포 → MANAGER [연동]에서 [봇 열쇠 만들기]
+3. 비밀값 파일 두 개 (`/opt/acp/slackbot/secrets/`, 소유자 uid 1500, 권한 600). 값은 화면에 보이지 않게 넣습니다:
+   - `manager_api_key`: MANAGER 봇 열쇠
+   - `claude_oauth_token`: PC에서 `claude setup-token`으로 만든 구독 토큰 (만료 1년)
+   ```
+   sudo install -m 600 -o 1500 -g 1500 /dev/null /opt/acp/slackbot/secrets/manager_api_key
+   read -rs V && printf '%s' "$V" | sudo tee /opt/acp/slackbot/secrets/manager_api_key >/dev/null; unset V
+   ```
+   (`claude_oauth_token`도 같은 방법)
+4. `/opt/acp/slackbot/config.json`에 `manager` 블록 추가 (형식: `bot/projects.example.json`): `channelId`는 비공개 채널 `#manager`의 ID, `apiUrl`은 `http://172.31.250.2:8091`, `allowedUsers`는 MANAGER 일을 시킬 수 있는 슬랙 사용자(개발 요청 허용 목록과 따로)
+5. 새 이미지로 `compose.yaml` 다시 올리기. 로그 첫 줄에 `#manager 켜짐`이 보이면 연결됨
+
+순서가 바뀌어도 괜찮습니다. 새 이미지는 `manager` 블록이 없으면 이전과 똑같이 동작하고, 블록이 있어도 열쇠 파일이 없거나 비어 있거나 블록이 잘못되면 #manager만 끄고 로그에 `#manager 꺼짐: <이유>`를 남깁니다. #deskora 등 기존 흐름은 그대로 돕니다.
+
+확인: `#manager`에서 `@ai 백업 괜찮아?` → 스레드에 백업 상태. 다른 채널·다른 사람의 멘션은 #manager 일로 처리하지 않습니다.
+
+되돌리기: `config.json`에서 `manager` 블록을 지우고 봇을 다시 올리면 #manager는 꺼지고 나머지는 그대로입니다. 열쇠가 샜다고 의심되면 MANAGER에서 봇 열쇠를 새로 만들면 이전 열쇠는 바로 막힙니다.

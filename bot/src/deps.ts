@@ -3,6 +3,8 @@ import type { Store } from "./store.ts";
 import type { Jira } from "./jira.ts";
 import type { GitHub } from "./github.ts";
 import type { Deployer } from "./deployer.ts";
+import type { ManagerClientLike } from "./manager/client.ts";
+import type { ClaudeRunner } from "./manager/ai.ts";
 
 export interface SlackLike {
   /** posts a message (in a thread when threadTs is given) and returns its ts */
@@ -22,6 +24,8 @@ export interface Deps {
   github: GitHubLike;
   deployer: DeployerLike;
   slack: SlackLike;
+  /** #manager: present only when config has a manager block */
+  manager?: { client: ManagerClientLike; run: ClaudeRunner };
 }
 
 export const isAllowedSlackUser = (d: Deps, user: string) => d.cfg.allowedSlackUsers.includes(user);

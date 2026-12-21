@@ -37,6 +37,13 @@
 | `GITHUB_INCIDENT_TOKEN` | 앱이 깃헙에 장애 이슈 작성. Fine-grained 토큰 `acp-incident-issues`, 이 저장소 **Issues 쓰기만** | 1년 → 변수 `INCIDENT_TOKEN_EXPIRES` | https://github.com/settings/personal-access-tokens 에서 새로 발급 → 두 `.env` 교체 → 컨테이너 재시작 → 이전 토큰 삭제 → 변수 날짜 갱신 |
 | `MAIL_PASSWORD` | Resend SMTP(사용자명 `resend`, 비밀번호 = API 키) | 없음 | Resend 대시보드에서 새 API 키 발급 → 두 `.env` 교체 → 이전 키 삭제 |
 
+## 슬랙 봇 비밀값 파일 (`/opt/acp/slackbot/secrets/`, 소유자 uid 1500, 권한 600)
+
+| 이름 | 용도 | 만료 | 다시 만드는 방법 |
+|---|---|---|---|
+| `manager_api_key` | #manager가 MANAGER 봇 입구에 쓰는 열쇠 (MANAGER에는 해시만 저장) | 없음 | MANAGER [연동] → [봇 열쇠 만들기] → 파일 교체 → 봇 재시작. 새 열쇠를 만들면 이전 열쇠는 바로 막힘 |
+| `claude_oauth_token` | #manager에서 말을 의도로 바꾸는 Claude Code(구독) | 1년 | PC에서 `claude setup-token` → 파일 교체 → 봇 재시작 → 예전 토큰은 https://claude.ai/settings/claude-code 에서 삭제 |
+
 ## 이 PC에만 있는 것
 
 | 이름 | 위치 | 비고 |

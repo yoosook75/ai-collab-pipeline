@@ -11,6 +11,18 @@ export interface Project {
   siteUrl: string;
 }
 
+/** #manager: MANAGER lookups and approval requests through @ai (spec 2026-12-21-manager-slack-ai). */
+export interface ManagerConfig {
+  channelId: string;
+  /** the bot-only door on the tw-bot network, without a trailing slash */
+  apiUrl: string;
+  /** who may ask MANAGER for anything; separate from allowedSlackUsers (development requests) */
+  allowedUsers: string[];
+  /** Claude Code model for the intent step */
+  model: string;
+  timeoutSec: number;
+}
+
 export interface Config {
   projects: Project[];
   allowedSlackUsers: string[];
@@ -23,6 +35,9 @@ export interface Config {
   httpPort: number;
   dbPath: string;
   deploySsh: { host: string; user: string; keyPath: string };
+  manager?: ManagerConfig;
+  /** why #manager is off although config has a manager block (logged at start; the other flows still run) */
+  managerOff?: string;
   secrets: {
     slackBotToken: string;
     slackAppToken: string;
@@ -31,6 +46,9 @@ export interface Config {
     githubPrivateKey: string;
     githubWebhookSecret: string;
     jiraWebhookSecret: string;
+    /** only with a manager block */
+    managerApiKey?: string;
+    claudeOauthToken?: string;
   };
 }
 
@@ -45,6 +63,23 @@ const SECRET_FILES = {
 } as const;
 
 const PROJECT_KEYS: (keyof Project)[] = ["name", "slackChannelId", "repo", "jiraKey", "deployProject", "requiredChecks", "siteUrl"];
+
+const MANAGER_SECRET_FILES = { managerApiKey: "manager_api_key", claudeOauthToken: "claude_oauth_token" } as const;
+
+function loadManager(raw: unknown): ManagerConfig | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const m = raw as Partial<ManagerConfig>;
+  if (typeof m.channelId !== "string" || m.channelId === "") throw new Error("config: manager에 channelId가 없음");
+  if (typeof m.apiUrl !== "string" || m.apiUrl === "") throw new Error("config: manager에 apiUrl이 없음");
+  if (!Array.isArray(m.allowedUsers) || m.allowedUsers.length === 0) throw new Error("config: manager에 allowedUsers가 없음");
+  return {
+    channelId: m.channelId,
+    apiUrl: m.apiUrl.replace(/\/+$/, ""),
+    allowedUsers: m.allowedUsers.map(String),
+    model: typeof m.model === "string" && m.model !== "" ? m.model : "haiku",
+    timeoutSec: Number(m.timeoutSec ?? 60),
+  };
+}
 
 function readSecret(dir: string, file: string): string {
   const path = join(dir, file);
@@ -64,6 +99,24 @@ export function loadConfig(configPath: string, secretsDir: string): Config {
   const secrets = Object.fromEntries(
     Object.entries(SECRET_FILES).map(([key, file]) => [key, readSecret(secretsDir, file)]),
   ) as Config["secrets"];
+  // a #manager problem (bad block, secret files not in yet) switches #manager off; it never stops the bot
+  let manager: ManagerConfig | undefined;
+  let managerOff: string | undefined;
+  try {
+    manager = loadManager(raw.manager);
+    if (manager) {
+      const found: Partial<Record<keyof typeof MANAGER_SECRET_FILES, string>> = {};
+      for (const [key, file] of Object.entries(MANAGER_SECRET_FILES)) {
+        const value = readSecret(secretsDir, file);
+        if (value === "") throw new Error(`비밀값 파일이 비어 있음: ${file}`);
+        found[key as keyof typeof MANAGER_SECRET_FILES] = value;
+      }
+      Object.assign(secrets, found);
+    }
+  } catch (e) {
+    manager = undefined;
+    managerOff = (e as Error).message;
+  }
   return {
     projects: raw.projects,
     allowedSlackUsers: raw.allowedSlackUsers ?? [],
@@ -75,6 +128,8 @@ export function loadConfig(configPath: string, secretsDir: string): Config {
     httpPort: Number(raw.httpPort ?? 3000),
     dbPath: raw.dbPath ?? "/data/bot.sqlite",
     deploySsh: raw.deploySsh,
+    ...(manager ? { manager } : {}),
+    ...(managerOff ? { managerOff } : {}),
     secrets,
   };
 }

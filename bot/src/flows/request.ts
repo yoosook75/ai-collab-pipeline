@@ -3,11 +3,13 @@ import { projectByChannel, type Project } from "../config.ts";
 import type { RequestRow } from "../store.ts";
 import { isAllowedSlackUser, log, NOT_STARTED, type Deps } from "../deps.ts";
 import { doneBlocks, stripMention, summarize } from "../messages.ts";
+import { onManagerMention } from "./manager.ts";
 
 export async function onMention(
   d: Deps,
   e: { channel: string; user: string; ts: string; threadTs?: string; text: string },
 ): Promise<void> {
+  if (d.cfg.manager && e.channel === d.cfg.manager.channelId) return onManagerMention(d, e);
   const p = projectByChannel(d.cfg, e.channel);
   if (!p) return;
   if (e.threadTs && e.threadTs !== e.ts) {

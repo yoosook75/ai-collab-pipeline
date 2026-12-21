@@ -16,6 +16,8 @@ services:
       BOT_CONFIG: /config/config.json
       BOT_SECRETS: /secrets
       NODE_OPTIONS: --disable-warning=ExperimentalWarning
+      # #manager: Claude Code가 쓰는 집 폴더 (읽기 전용 이미지라 /tmp 아래)
+      HOME: /tmp/home
     volumes:
       - /opt/acp/slackbot/config.json:/config/config.json:ro
       - /opt/acp/slackbot/secrets:/secrets:ro
@@ -24,11 +26,14 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Caddy가 /slackbot/* 를 이 컨테이너로 넘김 (공개 포트는 열지 않음)
-    networks: [acp-edge]
+    # tw-bot: MANAGER 봇 입구(172.31.250.2:8091)에만 닿는 내부 네트워크. 인터넷으로 나가지 않음
+    networks: [acp-edge, tw-bot]
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
 networks:
   acp-edge:
+    external: true
+  tw-bot:
     external: true

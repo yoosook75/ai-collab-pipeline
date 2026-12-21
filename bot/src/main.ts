@@ -14,6 +14,16 @@ import { onMention, onThreadReply } from "./flows/request.ts";
 import { onGithubEvent } from "./flows/github-events.ts";
 import { onButton } from "./flows/buttons.ts";
 import { onJiraEvent } from "./flows/jira-events.ts";
+import type { Config } from "./config.ts";
+import { ManagerClient } from "./manager/client.ts";
+import { realClaudeRunner } from "./manager/ai.ts";
+import { startPoller } from "./manager/poller.ts";
+
+/** #manager pieces, only when the config has a manager block. */
+export function managerDeps(cfg: Config): Deps["manager"] {
+  if (!cfg.manager || !cfg.secrets.managerApiKey) return undefined;
+  return { client: new ManagerClient(cfg.manager.apiUrl, cfg.secrets.managerApiKey), run: realClaudeRunner };
+}
 
 /** The slice of a Bolt App we register on (lets tests drive the handlers). */
 export interface BoltLike {
@@ -88,14 +98,18 @@ export async function start(): Promise<void> {
     github: await githubFor(cfg),
     deployer: new Deployer(cfg.deploySsh),
     slack: slackAdapter(bolt.client),
+    manager: managerDeps(cfg),
   };
   buildApp(deps, bolt as unknown as BoltLike, String(auth.user_id));
   const server = createServer(cfg, webhookHandlers(deps)).listen(cfg.httpPort, "0.0.0.0");
   await bolt.start();
-  console.log(`[bot] 시작: 슬랙 ${auth.team}/${auth.user}, 웹훅 :${cfg.httpPort}, 프로젝트 ${cfg.projects.map((p) => p.name).join(", ")}`);
+  const stopPoller = deps.manager ? startPoller(deps) : () => {};
+  console.log(`[bot] 시작: 슬랙 ${auth.team}/${auth.user}, 웹훅 :${cfg.httpPort}, 프로젝트 ${cfg.projects.map((p) => p.name).join(", ")}${deps.manager ? ", #manager 켜짐" : ""}`);
+  if (cfg.managerOff) log(`#manager 꺼짐: ${cfg.managerOff}`);
 
   const stop = async () => {
     console.log("[bot] 종료 중");
+    stopPoller();
     server.close();
     await bolt.stop().catch(() => {});
     store.close();
