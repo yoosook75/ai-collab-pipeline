@@ -10,6 +10,15 @@
 
 **Spec:** trueway-web-starter `docs/superpowers/specs/2026-12-21-manager-slack-ai-design.md` (owner approved 2026-12-21). MANAGER side: trueway-manager `docs/superpowers/plans/2026-12-21-slack-ai-manager.md` (its Task 3/4 "Produces" blocks are the API this plan consumes).
 
+## MANAGER contract as built (trueway-manager PR #96)
+
+- Every call: `Authorization: Bearer <key>`, JSON. `POST /api/bot/query` and `POST /api/bot/requests` bodies are `{intent, args, slack: {user, channel, thread_ts}}` (send `slack` on queries too: it is the audit actor `@ai:<user>`).
+- Query `data` shapes: `server_status` `{servers:[{name, state_text, cpu_pct, mem_pct, disk_pct, sites_text, open_incidents, reboot, services:{name:state}|null}]}`; `hosting_summary` `{hosting, customer, disk_mb, disk_limit_mb, traffic_today_mb, traffic_limit_mb, blocked, web, expires_on}` or `{hosting:null, candidates}`; `traffic_top` `{rows:[{hosting, traffic_today_mb, traffic_limit_mb, blocked}]}`; `incidents` `{open:[…], recovered_24h:[…]}` rows `{id, server, kind, subject, since}`; `backups` `{servers:[{name, text, look}], manager_db:{last_file, last_at, size_kb}|null}`; `recent_logs` `{rows:[{at, actor, target, what, result}]}`; `approvals` `{rows:[{id, kind, target, summary, created_at, expires_at}]}`.
+- Refusals: 422 `{error: unknown_intent|bad_args|no_target|no_incident|refused|unreachable, message, candidates?}`; 401 bad key; 404 not on the bot listener; 429 `{error:"too_many"}`. Show MANAGER's `message` as is (it is written for the owner).
+- `restart_service` args are `{server, service}` (server by its MANAGER name, e.g. `VPS 6`).
+- Status `{id, status, result}`: status one of pending, running, done, failed, rejected, expired, void (`approved` never reaches the bot for limits/web; restarts read `running`). `result` on failure is already fixed wording.
+- The door is `http://172.31.250.2:8091` on the external `--internal` network `tw-bot`.
+
 ## Global Constraints
 
 - Only messages in `manager.channelId` from users in `manager.allowedUsers` (separate from `allowedSlackUsers`) reach MANAGER. Others in that channel get the existing ephemeral refusal; `#deskora` etc. behave exactly as today.
