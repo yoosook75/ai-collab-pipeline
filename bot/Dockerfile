@@ -1,6 +1,8 @@
 # acp-slackbot: Slack ↔ Jira ↔ GitHub bridge (phase 2). Node 22.13+ for built-in node:sqlite.
 FROM node:22-alpine
 RUN apk add --no-cache openssh-client tini
+# #manager: Claude Code CLI turns a message into one intent (no tools). Pinned; raise it on purpose, not by rebuild.
+RUN npm install -g @anthropic-ai/claude-code@2.1.353 && npm cache clean --force
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
