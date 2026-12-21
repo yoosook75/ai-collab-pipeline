@@ -77,3 +77,44 @@ describe("loadConfig", () => {
     expect(projectByJiraKey(cfg, "XYZ")).toBeUndefined();
   });
 });
+
+describe("manager block (#manager → MANAGER)", () => {
+  const MANAGER = { channelId: "C0MANAGER", apiUrl: "http://172.31.250.2:8091/", allowedUsers: ["U0CN02FCGQL"] };
+  const WITH_SECRETS = { ...SECRET_FILES, manager_api_key: "k".repeat(64) + "\n", claude_oauth_token: "sk-ant-oat-test\n" };
+
+  it("loads the manager block and its two secret files, with defaults", () => {
+    setup({ ...BASE_CONFIG, manager: MANAGER }, WITH_SECRETS);
+    const cfg = loadConfig(cfgPath, secrets);
+    expect(cfg.manager).toEqual({ channelId: "C0MANAGER", apiUrl: "http://172.31.250.2:8091", allowedUsers: ["U0CN02FCGQL"], model: "haiku", timeoutSec: 60 });
+    expect(cfg.secrets.managerApiKey).toBe("k".repeat(64));
+    expect(cfg.secrets.claudeOauthToken).toBe("sk-ant-oat-test");
+  });
+
+  it("keeps a given model and timeout", () => {
+    setup({ ...BASE_CONFIG, manager: { ...MANAGER, model: "sonnet", timeoutSec: 30 } }, WITH_SECRETS);
+    expect(loadConfig(cfgPath, secrets).manager).toMatchObject({ model: "sonnet", timeoutSec: 30 });
+  });
+
+  it("refuses a manager block without channelId, apiUrl or allowedUsers", () => {
+    for (const k of ["channelId", "apiUrl", "allowedUsers"] as const) {
+      const { [k]: _, ...rest } = MANAGER;
+      setup({ ...BASE_CONFIG, manager: rest }, WITH_SECRETS);
+      expect(() => loadConfig(cfgPath, secrets)).toThrow(new RegExp(k));
+    }
+    setup({ ...BASE_CONFIG, manager: { ...MANAGER, allowedUsers: [] } }, WITH_SECRETS);
+    expect(() => loadConfig(cfgPath, secrets)).toThrow(/allowedUsers/);
+  });
+
+  it("refuses a manager block without its secret files, naming the file only", () => {
+    const { claude_oauth_token: _, ...rest } = WITH_SECRETS;
+    setup({ ...BASE_CONFIG, manager: MANAGER }, rest);
+    expect(() => loadConfig(cfgPath, secrets)).toThrow(/claude_oauth_token/);
+  });
+
+  it("does not need the manager secrets when there is no manager block", () => {
+    setup(BASE_CONFIG, SECRET_FILES);
+    const cfg = loadConfig(cfgPath, secrets);
+    expect(cfg.manager).toBeUndefined();
+    expect(cfg.secrets.managerApiKey).toBeUndefined();
+  });
+});

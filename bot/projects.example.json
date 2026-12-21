@@ -17,5 +17,12 @@
   "githubAppId": 5932449,
   "httpPort": 3000,
   "dbPath": "/data/bot.sqlite",
-  "deploySsh": { "host": "host.docker.internal", "user": "acp-appdeploy", "keyPath": "/secrets/deploy_key" }
+  "deploySsh": { "host": "host.docker.internal", "user": "acp-appdeploy", "keyPath": "/secrets/deploy_key" },
+  "manager": {
+    "channelId": "<#manager 채널 ID>",
+    "apiUrl": "http://172.31.250.2:8091",
+    "allowedUsers": ["U0CN02FCGQL"],
+    "model": "haiku",
+    "timeoutSec": 60
+  }
 }
