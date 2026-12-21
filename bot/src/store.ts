@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS requests (
   UNIQUE (channel_id, thread_ts)
 );
 CREATE INDEX IF NOT EXISTS requests_jira ON requests (jira_key);
+CREATE TABLE IF NOT EXISTS manager_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  manager_id INTEGER NOT NULL UNIQUE,
+  channel_id TEXT NOT NULL,
+  thread_ts TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open',
+  first_fail_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS seen_events (
+  event_key TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS buttons (
   action_id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -83,6 +96,26 @@ const toButton = (r: Row | undefined): ButtonRow | undefined =>
     channelId: String(r.channel_id),
     messageTs: String(r.message_ts),
   };
+
+export type ManagerRequestState = "open" | "closed";
+
+export interface ManagerRequestRow {
+  managerId: number;
+  channelId: string;
+  threadTs: string;
+  state: ManagerRequestState;
+  firstFailAt: string | null;
+  createdAt: string;
+}
+
+const toManagerRequest = (r: Row): ManagerRequestRow => ({
+  managerId: Number(r.manager_id),
+  channelId: String(r.channel_id),
+  threadTs: String(r.thread_ts),
+  state: r.state as ManagerRequestState,
+  firstFailAt: r.first_fail_at == null ? null : String(r.first_fail_at),
+  createdAt: String(r.created_at),
+});
 
 export class Store {
   private db: DatabaseSync;
@@ -161,6 +194,28 @@ export class Store {
     return (this.db
       .prepare("SELECT * FROM buttons WHERE project = ? AND kind = 'deploy' AND state = 'open' AND rowid < (SELECT rowid FROM buttons WHERE action_id = ?) ORDER BY rowid")
       .all(project, actionId) as Row[]).map((r) => toButton(r)!);
+  }
+
+  /** An approval request the bot made in #manager, followed until it finishes. */
+  addManagerRequest(managerId: number, channelId: string, threadTs: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO manager_requests (manager_id, channel_id, thread_ts, created_at) VALUES (?, ?, ?, ?)")
+      .run(managerId, channelId, threadTs, new Date().toISOString());
+  }
+
+  openManagerRequests(): ManagerRequestRow[] {
+    return (this.db.prepare("SELECT * FROM manager_requests WHERE state = 'open' ORDER BY id").all() as Row[]).map(toManagerRequest);
+  }
+
+  updateManagerRequest(managerId: number, patch: { state?: ManagerRequestState; firstFailAt?: string | null }): void {
+    if (patch.state !== undefined) this.db.prepare("UPDATE manager_requests SET state = ? WHERE manager_id = ?").run(patch.state, managerId);
+    if (patch.firstFailAt !== undefined) this.db.prepare("UPDATE manager_requests SET first_fail_at = ? WHERE manager_id = ?").run(patch.firstFailAt, managerId);
+  }
+
+  /** true the first time a key is seen (Slack may deliver one event twice); old keys are dropped after a day. */
+  markSeen(key: string): boolean {
+    const now = new Date();
+    this.db.prepare("DELETE FROM seen_events WHERE at < ?").run(new Date(now.getTime() - 86_400_000).toISOString());
+    return Number(this.db.prepare("INSERT OR IGNORE INTO seen_events (event_key, at) VALUES (?, ?)").run(key, now.toISOString()).changes) === 1;
   }
 
   close(): void {
