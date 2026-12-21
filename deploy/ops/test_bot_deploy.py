@@ -36,7 +36,9 @@ class FakeDocker:
         if cmd[:4] == ["docker", "inspect", "-f", "{{.Config.Image}}"]:
             return (0, self.current) if self.current else (1, "Error: No such object: acp-slackbot")
         if cmd[:4] == ["docker", "inspect", "-f", "{{.State.Status}} {{.RestartCount}}"]:
-            return 0, f"running {b.get('restarts', 0)}"
+            seq = b.get("restarts_seq")
+            n = seq.pop(0) if seq and len(seq) > 1 else (seq[0] if seq else b.get("restarts", 0))
+            return 0, f"running {n}"
         if cmd[:2] == ["docker", "logs"]:
             return (0, b.get("log", "")) if "--since" in cmd else (0, self.old_log)
         if cmd[:2] == ["docker", "pull"]:
@@ -64,7 +66,7 @@ class Base(unittest.TestCase):
 
     def deploy(self, docker, sha=NEW):
         return bd.deploy(sha, run=docker, sleep=lambda s: None, lock_dir=self.lock_dir,
-                         deskora_lock=self.deskora_lock, tries=3, wait=0, now=lambda: "2026-12-21T12:00:00Z")
+                         deskora_lock=self.deskora_lock, tries=3, wait=0, stable=0, now=lambda: "2026-12-21T12:00:00Z")
 
     def state(self):
         with open(os.path.join(self.lock_dir, "state.json"), encoding="utf-8") as f:
@@ -88,7 +90,7 @@ class Deploy(Base):
         self.assertEqual(d.ups(), [IMG(NEW)])
         up = next(c for c in d.cmds if c[:1] == ["env"])
         self.assertEqual(up, ["env", "BOT_IMAGE=" + IMG(NEW), "docker", "compose", "-f", "/opt/acp/slackbot/compose.yaml", "up", "-d"])
-        self.assertEqual(self.state(), {"sha": NEW, "previous": OLD})
+        self.assertEqual(self.state(), {"sha": NEW, "previous": OLD, "manager": True})
 
     def test_same_image_is_already_deployed(self):
         d = FakeDocker(current=IMG(NEW), images={IMG(NEW): {"log": START_ON, "health": True, "restarts": 0}})
@@ -148,6 +150,23 @@ class Deploy(Base):
         d = FakeDocker(images={IMG(NEW): {"log": START_ON, "health": True, "restarts": 2}})
         self.assertEqual(self.deploy(d)["result"], "rolled_back")
 
+    def test_crash_after_first_passing_poll_rolls_back(self):
+        d = FakeDocker(images={IMG(NEW): {"log": START_ON, "health": True, "restarts_seq": [0, 1]}})
+        self.assertEqual(self.deploy(d)["result"], "rolled_back")
+
+    def test_manager_guard_survives_rotated_old_log(self):
+        os.makedirs(self.lock_dir, exist_ok=True)
+        with open(os.path.join(self.lock_dir, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"sha": OLD, "previous": None, "manager": True}, f)
+        d = FakeDocker(images={IMG(NEW): {"log": START_OFF, "health": True, "restarts": 0}})
+        d.old_log = "[bot] some later line\n"
+        self.assertEqual(self.deploy(d)["result"], "rolled_back")
+
+    def test_manager_guard_uses_last_start_line(self):
+        d = FakeDocker(images={IMG(NEW): {"log": START_OFF, "health": True, "restarts": 0}})
+        d.old_log = START_OFF + START_ON
+        self.assertEqual(self.deploy(d)["result"], "rolled_back")
+
     def test_no_previous_container(self):
         d = FakeDocker(current=None)
         r = self.deploy(d)
@@ -171,12 +190,21 @@ class Deploy(Base):
         self.assertNotIn("xoxb", json.dumps(r, ensure_ascii=False))
 
 
+class Timeouts(unittest.TestCase):
+    def test_run_cmd_gives_up_on_a_hung_command(self):
+        rc, _ = bd.run_cmd(["sleep", "5"], timeout=0.5)
+        self.assertNotEqual(rc, 0)
+
+    def test_health_fetch_has_its_own_timeout(self):
+        self.assertIn("AbortSignal.timeout(", bd.HEALTH_JS)
+
+
 class Main(Base):
     def call(self, argv, environ, docker):
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = bd.main(argv, environ, run=docker, sleep=lambda s: None, lock_dir=self.lock_dir,
-                           deskora_lock=self.deskora_lock, tries=2, wait=0, now=lambda: "2026-12-21T12:00:00Z")
+                           deskora_lock=self.deskora_lock, tries=2, wait=0, stable=0, now=lambda: "2026-12-21T12:00:00Z")
         lines = buf.getvalue().strip().splitlines()
         self.assertEqual(len(lines), 1)
         return code, json.loads(lines[0])
@@ -223,6 +251,9 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking=yes", j)
         ssh_at = j.index('"deploy-bot $GITHUB_SHA"')
         self.assertIn("rm -f ~/.ssh/deploy", j[ssh_at:j.index("- ", ssh_at)])
+
+    def test_deploy_job_has_a_time_limit(self):
+        self.assertIn("timeout-minutes: 15", self.job("deploy"))
 
     def test_approval_notice_runs_after_image(self):
         j = self.job("approval-notice")

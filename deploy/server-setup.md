@@ -246,8 +246,10 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
 
 - deskora 배포가 진행 중이면(`/run/acp-deploy/deskora.lock`) 바꾸지 않고 `busy`로 끝남. 봇 반영끼리는 `/var/lib/acp-botdeploy/bot.lock`.
 - 순서: 지금 이미지 기록 → 같으면 끝 → `docker pull` → `BOT_IMAGE=… docker compose -f /opt/acp/slackbot/compose.yaml up -d` → 정상 확인.
-- 정상 기준(90초 안): 컨테이너 실행 중·재시작 0, 교체 뒤 로그에 `[bot] 시작:`, 컨테이너 안 `/slackbot/healthz` 200,
-  교체 전에 `#manager 켜짐`이었다면 교체 뒤에도 켜짐. 하나라도 어긋나면 이전 이미지로 되돌림.
+- 정상 기준(약 1~2분): 컨테이너 실행 중·재시작 0, 교체 뒤 로그에 `[bot] 시작:`, 컨테이너 안 `/slackbot/healthz` 200,
+  교체 전에 `#manager 켜짐`이었다면 교체 뒤에도 켜짐(로그가 정리됐으면 `state.json`의 `manager`로 판단).
+  모두 통과한 뒤 30초 더 지켜보고 재시작이 없어야 성공. 하나라도 어긋나면 이전 이미지로 되돌림.
+- 명령마다 시간 제한(3분), GitHub 작업은 15분 제한. 봇 교체 중(보통 1분 안팎)에는 deskora 배포도 `busy`가 됨.
 - 로그는 시작 줄만 찾고 출력하지 않음.
 
 | 결과 | 뜻 | 알림 |
