@@ -25,7 +25,8 @@
 |---|---|---|---|
 | `staging` | `DEPLOY_SSH_KEY` | 스테이징 배포 전용 키 | 새 키 생성 → 서버 `acp-deploy`의 `authorized_keys`에서 `deploy.sh staging` 줄의 공개키 교체 → 비밀값 교체 |
 | `production` | `DEPLOY_SSH_KEY` | 운영 배포 전용 키(사용자 승인 뒤에만 사용) | 위와 같음(`deploy.sh prod` 줄) |
-| 둘 다 | `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PORT`(선택) | 서버 주소와 서버 지문 | 서버 주소가 바뀌면 갱신. 지문은 `ssh-keyscan -p <포트> <주소>` |
+| 셋 다 | `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PORT`(선택) | 서버 주소와 서버 지문 | 서버 주소가 바뀌면 갱신. 지문은 `ssh-keyscan -p <포트> <주소>` |
+| `bot` | `BOT_DEPLOY_SSH_KEY` | 봇 반영 전용 키(대표 승인 뒤에만 사용, 서버에서 `deploy-bot <커밋>`만 실행) | 새 키 생성 → `acp-deploy`의 `authorized_keys`에서 `bot_deploy.py --ssh` 줄의 공개키 교체 → 비밀값 교체 |
 
 ## 서버 `.env` (`/opt/acp/staging/.env`, `/opt/acp/prod/.env`, 권한 600)
 

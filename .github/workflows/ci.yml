@@ -23,6 +23,7 @@ jobs:
       - run: bash .github/scripts/test-classify-risk.sh
       - run: bash .github/scripts/test-review-message.sh
       - run: bash .github/scripts/test-days-until.sh
+      - run: python3 -m unittest deploy/ops/test_app_deploy.py deploy/ops/test_env_watch.py deploy/ops/test_php_secpatch.py deploy/ops/test_bot_deploy.py
 
   secret-scan:
     runs-on: ubuntu-latest
