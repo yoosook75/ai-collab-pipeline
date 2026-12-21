@@ -57,3 +57,18 @@ describe("buildApp", () => {
     expect(github.dispatches.length).toBe(before);
   });
 });
+
+describe("managerDeps", () => {
+  it("builds the MANAGER client and the real runner only with a manager block", async () => {
+    const { managerDeps } = await import("../src/main.ts");
+    const { realClaudeRunner } = await import("../src/manager/ai.ts");
+    const { ManagerClient } = await import("../src/manager/client.ts");
+    const { deps } = makeDeps();
+    expect(managerDeps(deps.cfg)).toBeUndefined();
+    deps.cfg.manager = { channelId: "C0MANAGER", apiUrl: "http://m", allowedUsers: [ME], model: "haiku", timeoutSec: 60 };
+    deps.cfg.secrets.managerApiKey = "k";
+    const m = managerDeps(deps.cfg)!;
+    expect(m.client).toBeInstanceOf(ManagerClient);
+    expect(m.run).toBe(realClaudeRunner);
+  });
+});
