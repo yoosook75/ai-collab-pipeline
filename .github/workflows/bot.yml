@@ -1,7 +1,8 @@
 name: bot
 
 # 슬랙 봇(bot/): PR에서 타입 검사·테스트, main에 들어오면 이미지를 GHCR에 올림.
-# VPS 반영은 사람이 확인한 뒤 수동으로 함 (봇은 스스로를 배포하지 않음).
+# VPS 반영은 `bot` 환경에서 대표가 승인한 뒤에만 함: 반영 전용 열쇠는 서버에서
+# `deploy-bot <커밋>` 한 명령만 실행함(/opt/acp/bin/bot_deploy.py). 봇은 이 열쇠를 갖지 않음.
 
 on:
   pull_request:
@@ -55,3 +56,77 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/acp-slackbot:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/acp-slackbot:latest
+
+  approval-notice:
+    if: github.event_name == 'push'
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/notify
+        env:
+          DISCORD_WEBHOOK_DEV: ${{ secrets.DISCORD_WEBHOOK_DEV }}
+          SLACK_WEBHOOK_DEV: ${{ secrets.SLACK_WEBHOOK_DEV }}
+        with:
+          provider: ${{ vars.NOTIFY_PROVIDER || 'discord' }}
+          channel: dev
+          level: warn
+          title: "봇 반영 승인 대기: ${{ github.sha }}"
+          summary: "링크에서 'Review deployments' → bot 승인"
+          url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: image
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-bot
+      cancel-in-progress: false
+    environment:
+      name: bot
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Swap the bot over SSH (forced command)
+        id: ssh
+        env:
+          BOT_DEPLOY_SSH_KEY: ${{ secrets.BOT_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$BOT_DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          out=$(ssh -i ~/.ssh/deploy -p "$DEPLOY_PORT" -o StrictHostKeyChecking=yes "acp-deploy@$DEPLOY_HOST" "deploy-bot $GITHUB_SHA") && rc=0 || rc=$?
+          rm -f ~/.ssh/deploy   # gone before any repo-defined step runs
+          echo "$out"
+          result=$(printf '%s\n' "$out" | tail -n 1)
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - if: success()
+        uses: ./.github/actions/notify
+        env:
+          DISCORD_WEBHOOK_DEV: ${{ secrets.DISCORD_WEBHOOK_DEV }}
+          SLACK_WEBHOOK_DEV: ${{ secrets.SLACK_WEBHOOK_DEV }}
+        with:
+          provider: ${{ vars.NOTIFY_PROVIDER || 'discord' }}
+          channel: dev
+          title: "봇 반영 완료: ${{ github.sha }}"
+          summary: ${{ steps.ssh.outputs.result }}
+          url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - if: failure()
+        uses: ./.github/actions/notify
+        env:
+          DISCORD_WEBHOOK_OPS: ${{ secrets.DISCORD_WEBHOOK_OPS }}
+          SLACK_WEBHOOK_OPS: ${{ secrets.SLACK_WEBHOOK_OPS }}
+        with:
+          provider: ${{ vars.NOTIFY_PROVIDER || 'discord' }}
+          channel: ops
+          level: ${{ (contains(steps.ssh.outputs.result, '"rolled_back"') || contains(steps.ssh.outputs.result, '"busy"')) && 'warn' || 'critical' }}
+          title: "봇 반영 실패: ${{ github.sha }}"
+          summary: "${{ steps.ssh.outputs.result }} / 되돌리기: 이전에 성공한 bot 실행의 deploy 작업을 Re-run 하거나, 서버에서 sudo -u acp-deploy env SSH_ORIGINAL_COMMAND='deploy-bot <이전 커밋>' /opt/acp/bin/bot_deploy.py --ssh (이전 커밋: /var/lib/acp-botdeploy/state.json)"
+          url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -235,3 +235,47 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
 확인: `#manager`에서 `@ai 백업 괜찮아?` → 스레드에 백업 상태. 다른 채널·다른 사람의 멘션은 #manager 일로 처리하지 않습니다.
 
 되돌리기: `config.json`에서 `manager` 블록을 지우고 봇을 다시 올리면 #manager는 꺼지고 나머지는 그대로입니다. 열쇠가 샜다고 의심되면 MANAGER에서 봇 열쇠를 새로 만들면 이전 열쇠는 바로 막힙니다.
+
+## 봇 반영 자동화 (`bot` 승인)
+
+봇(`bot/`) 변경이 main에 들어오면 `bot` 워크플로가 이미지를 만들고, #dev-pipeline에 "봇 반영 승인 대기"를 보낸 뒤
+`bot` 환경에서 대표 승인을 기다립니다. 승인되면 반영 전용 열쇠로 `acp-deploy@VPS 4`에 `deploy-bot <커밋>` 한 명령만 보냅니다.
+네트워크·비밀값·`config.json`·`compose.yaml`은 이 경로로 바뀌지 않습니다(손으로, 따로 승인).
+
+서버 스크립트: `deploy/ops/bot_deploy.py` → `/opt/acp/bin/bot_deploy.py` (root 755).
+
+- deskora 배포가 진행 중이면(`/run/acp-deploy/deskora.lock`) 바꾸지 않고 `busy`로 끝남. 봇 반영끼리는 `/var/lib/acp-botdeploy/bot.lock`.
+- 순서: 지금 이미지 기록 → 같으면 끝 → `docker pull` → `BOT_IMAGE=… docker compose -f /opt/acp/slackbot/compose.yaml up -d` → 정상 확인.
+- 정상 기준(90초 안): 컨테이너 실행 중·재시작 0, 교체 뒤 로그에 `[bot] 시작:`, 컨테이너 안 `/slackbot/healthz` 200,
+  교체 전에 `#manager 켜짐`이었다면 교체 뒤에도 켜짐. 하나라도 어긋나면 이전 이미지로 되돌림.
+- 로그는 시작 줄만 찾고 출력하지 않음.
+
+| 결과 | 뜻 | 알림 |
+|---|---|---|
+| `deployed` | 새 버전으로 바뀜 | #dev-pipeline |
+| `already_deployed` | 이미 그 버전 | #dev-pipeline |
+| `busy` | deskora 배포 또는 다른 봇 반영 중. 끝난 뒤 다시 실행(Re-run) | #ops-alerts 경고 |
+| `rolled_back` | 새 버전이 정상 기준을 못 넘어 이전 버전으로 되돌림 | #ops-alerts 경고 |
+| `rollback_failed` | 되돌리기도 실패. 봇이 멈춰 있을 수 있음 | #ops-alerts 긴급 |
+| `rejected` | 잘못된 명령 또는 이미지 받기 실패(main에서 만든 커밋이 아님) | #ops-alerts 긴급 |
+
+설치(한 번, 대표 승인 뒤):
+
+```bash
+sudo install -m 755 -o root -g root deploy/ops/bot_deploy.py /opt/acp/bin/bot_deploy.py
+sudo install -d -m 700 -o acp-deploy -g acp-deploy /var/lib/acp-botdeploy
+# 새 열쇠: ssh-keygen -t ed25519 -N "" -C acp-deploy-bot -f <임시파일> → 공개키만 서버에, 개인키는 GitHub 비밀값에만, 임시파일 삭제
+# /home/acp-deploy/.ssh/authorized_keys 에 한 줄 추가:
+restrict,command="/opt/acp/bin/bot_deploy.py --ssh" ssh-ed25519 AAAA... acp-deploy-bot
+```
+
+GitHub: 환경 `bot`(필수 검토자 대표, 배포 브랜치 main만), 비밀값 `BOT_DEPLOY_SSH_KEY`, `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PORT`(선택).
+첫 실행은 지금 실행 중인 커밋으로 해서 `already_deployed`를 확인함.
+
+손으로 되돌리기: 이전에 성공한 `bot` 실행의 `deploy` 작업을 Re-run 하거나, 서버에서
+
+```bash
+sudo -u acp-deploy env SSH_ORIGINAL_COMMAND="deploy-bot <이전 커밋 40자리>" /opt/acp/bin/bot_deploy.py --ssh
+```
+
+이전 커밋은 `/var/lib/acp-botdeploy/state.json`의 `previous`.

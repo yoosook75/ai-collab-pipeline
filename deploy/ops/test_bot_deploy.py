@@ -197,5 +197,38 @@ class Main(Base):
         self.assertEqual((code, out["result"]), (75, "busy"))
 
 
+class WorkflowShape(unittest.TestCase):
+    """bot.yml's deploy job: approval environment, forced command, key removed in the same step."""
+
+    def job(self, name):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "bot.yml")
+        text = open(path, encoding="utf-8").read()
+        start = text.index(f"\n  {name}:\n")
+        rest = text[start + 1:]
+        nxt = [i for i in range(1, len(rest)) if rest[i - 1] == "\n" and rest[i:i + 2] == "  " and rest[i + 2].isalpha()]
+        return rest[:nxt[0]] if nxt else rest
+
+    def test_deploy_job_waits_for_bot_environment_after_image(self):
+        j = self.job("deploy")
+        self.assertIn("if: github.event_name == 'push'", j)
+        self.assertIn("needs: image", j)
+        self.assertIn("name: bot", j)
+        self.assertIn("group: deploy-bot", j)
+        self.assertIn("cancel-in-progress: false", j)
+
+    def test_deploy_job_sends_only_the_forced_command_and_drops_the_key(self):
+        j = self.job("deploy")
+        self.assertIn('"deploy-bot $GITHUB_SHA"', j)
+        self.assertIn("BOT_DEPLOY_SSH_KEY", j)
+        self.assertIn("StrictHostKeyChecking=yes", j)
+        ssh_at = j.index('"deploy-bot $GITHUB_SHA"')
+        self.assertIn("rm -f ~/.ssh/deploy", j[ssh_at:j.index("- ", ssh_at)])
+
+    def test_approval_notice_runs_after_image(self):
+        j = self.job("approval-notice")
+        self.assertIn("needs: image", j)
+        self.assertIn("봇 반영 승인 대기", j)
+
+
 if __name__ == "__main__":
     unittest.main()

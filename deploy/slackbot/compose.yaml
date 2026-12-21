@@ -1,6 +1,7 @@
 # 슬랙 봇 (2단계). VPS: /opt/acp/slackbot/compose.yaml 로 복사해서 사용.
 #   sudo BOT_IMAGE=ghcr.io/yoosook75/acp-slackbot:<커밋> docker compose -f /opt/acp/slackbot/compose.yaml up -d
-# 업데이트는 사람이 이미지 태그를 바꿔서 함 (봇은 스스로를 배포하지 않음).
+# 이미지 업데이트는 `bot` 워크플로의 승인 뒤 bot_deploy.py가 같은 명령으로 함 (봇은 스스로를 배포하지 않음).
+# 이 파일 자체의 변경은 서버에 손으로 반영 (deploy/server-setup.md 5절).
 name: acp-slackbot
 
 services:
