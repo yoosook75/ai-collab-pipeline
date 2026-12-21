@@ -23,7 +23,7 @@ jobs:
           - var: INCIDENT_TOKEN_EXPIRES
             label: 장애 이슈용 토큰(GITHUB_INCIDENT_TOKEN, 서버 .env)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: days
