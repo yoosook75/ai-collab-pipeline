@@ -230,6 +230,8 @@ sudo -u acp-deploy env ACP_ENV_FILE=/opt/acp/staging/.env APP_IMAGE=ghcr.io/yoos
 4. `/opt/acp/slackbot/config.json`에 `manager` 블록 추가 (형식: `bot/projects.example.json`): `channelId`는 비공개 채널 `#manager`의 ID, `apiUrl`은 `http://172.31.250.2:8091`, `allowedUsers`는 MANAGER 일을 시킬 수 있는 슬랙 사용자(개발 요청 허용 목록과 따로)
 5. 새 이미지로 `compose.yaml` 다시 올리기. 로그 첫 줄에 `#manager 켜짐`이 보이면 연결됨
 
+순서가 바뀌어도 괜찮습니다. 새 이미지는 `manager` 블록이 없으면 이전과 똑같이 동작하고, 블록이 있어도 열쇠 파일이 없거나 비어 있거나 블록이 잘못되면 #manager만 끄고 로그에 `#manager 꺼짐: <이유>`를 남깁니다. #deskora 등 기존 흐름은 그대로 돕니다.
+
 확인: `#manager`에서 `@ai 백업 괜찮아?` → 스레드에 백업 상태. 다른 채널·다른 사람의 멘션은 #manager 일로 처리하지 않습니다.
 
 되돌리기: `config.json`에서 `manager` 블록을 지우고 봇을 다시 올리면 #manager는 꺼지고 나머지는 그대로입니다. 열쇠가 샜다고 의심되면 MANAGER에서 봇 열쇠를 새로 만들면 이전 열쇠는 바로 막힙니다.

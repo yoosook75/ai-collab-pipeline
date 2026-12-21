@@ -95,20 +95,43 @@ describe("manager block (#manager → MANAGER)", () => {
     expect(loadConfig(cfgPath, secrets).manager).toMatchObject({ model: "sonnet", timeoutSec: 30 });
   });
 
-  it("refuses a manager block without channelId, apiUrl or allowedUsers", () => {
+  // #manager problems switch #manager off; they never stop the bot (the #deskora flow keeps working)
+  it("switches #manager off, keeping the rest, for a manager block without channelId, apiUrl or allowedUsers", () => {
     for (const k of ["channelId", "apiUrl", "allowedUsers"] as const) {
       const { [k]: _, ...rest } = MANAGER;
       setup({ ...BASE_CONFIG, manager: rest }, WITH_SECRETS);
-      expect(() => loadConfig(cfgPath, secrets)).toThrow(new RegExp(k));
+      const cfg = loadConfig(cfgPath, secrets);
+      expect(cfg.manager).toBeUndefined();
+      expect(cfg.managerOff).toMatch(new RegExp(k));
+      expect(cfg.projects[0].name).toBe("deskora");
     }
     setup({ ...BASE_CONFIG, manager: { ...MANAGER, allowedUsers: [] } }, WITH_SECRETS);
-    expect(() => loadConfig(cfgPath, secrets)).toThrow(/allowedUsers/);
+    expect(loadConfig(cfgPath, secrets).managerOff).toMatch(/allowedUsers/);
   });
 
-  it("refuses a manager block without its secret files, naming the file only", () => {
+  it("switches #manager off, keeping the rest, while its secret files are not in yet", () => {
+    setup({ ...BASE_CONFIG, manager: MANAGER }, SECRET_FILES);
+    const cfg = loadConfig(cfgPath, secrets);
+    expect(cfg.manager).toBeUndefined();
+    expect(cfg.managerOff).toBe("비밀값 파일이 없음: manager_api_key");
+    expect(cfg.secrets.managerApiKey).toBeUndefined();
+    expect(cfg.secrets.slackBotToken).toBe("xoxb-test");
     const { claude_oauth_token: _, ...rest } = WITH_SECRETS;
     setup({ ...BASE_CONFIG, manager: MANAGER }, rest);
-    expect(() => loadConfig(cfgPath, secrets)).toThrow(/claude_oauth_token/);
+    expect(loadConfig(cfgPath, secrets).managerOff).toBe("비밀값 파일이 없음: claude_oauth_token");
+  });
+
+  it("treats an empty manager secret file as missing", () => {
+    setup({ ...BASE_CONFIG, manager: MANAGER }, { ...WITH_SECRETS, manager_api_key: "\n" });
+    const cfg = loadConfig(cfgPath, secrets);
+    expect(cfg.manager).toBeUndefined();
+    expect(cfg.managerOff).toBe("비밀값 파일이 비어 있음: manager_api_key");
+  });
+
+  it("still stops on a missing secret of the existing flows", () => {
+    const { jira_token: _, ...rest } = SECRET_FILES;
+    setup({ ...BASE_CONFIG, manager: MANAGER }, rest);
+    expect(() => loadConfig(cfgPath, secrets)).toThrow(/jira_token/);
   });
 
   it("does not need the manager secrets when there is no manager block", () => {

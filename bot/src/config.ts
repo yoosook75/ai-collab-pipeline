@@ -36,6 +36,8 @@ export interface Config {
   dbPath: string;
   deploySsh: { host: string; user: string; keyPath: string };
   manager?: ManagerConfig;
+  /** why #manager is off although config has a manager block (logged at start; the other flows still run) */
+  managerOff?: string;
   secrets: {
     slackBotToken: string;
     slackAppToken: string;
@@ -97,11 +99,23 @@ export function loadConfig(configPath: string, secretsDir: string): Config {
   const secrets = Object.fromEntries(
     Object.entries(SECRET_FILES).map(([key, file]) => [key, readSecret(secretsDir, file)]),
   ) as Config["secrets"];
-  const manager = loadManager(raw.manager);
-  if (manager) {
-    for (const [key, file] of Object.entries(MANAGER_SECRET_FILES)) {
-      secrets[key as keyof typeof MANAGER_SECRET_FILES] = readSecret(secretsDir, file);
+  // a #manager problem (bad block, secret files not in yet) switches #manager off; it never stops the bot
+  let manager: ManagerConfig | undefined;
+  let managerOff: string | undefined;
+  try {
+    manager = loadManager(raw.manager);
+    if (manager) {
+      const found: Partial<Record<keyof typeof MANAGER_SECRET_FILES, string>> = {};
+      for (const [key, file] of Object.entries(MANAGER_SECRET_FILES)) {
+        const value = readSecret(secretsDir, file);
+        if (value === "") throw new Error(`비밀값 파일이 비어 있음: ${file}`);
+        found[key as keyof typeof MANAGER_SECRET_FILES] = value;
+      }
+      Object.assign(secrets, found);
     }
+  } catch (e) {
+    manager = undefined;
+    managerOff = (e as Error).message;
   }
   return {
     projects: raw.projects,
@@ -115,6 +129,7 @@ export function loadConfig(configPath: string, secretsDir: string): Config {
     dbPath: raw.dbPath ?? "/data/bot.sqlite",
     deploySsh: raw.deploySsh,
     ...(manager ? { manager } : {}),
+    ...(managerOff ? { managerOff } : {}),
     secrets,
   };
 }

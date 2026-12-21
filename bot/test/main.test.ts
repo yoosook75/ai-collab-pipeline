@@ -72,3 +72,40 @@ describe("managerDeps", () => {
     expect(m.run).toBe(realClaudeRunner);
   });
 });
+
+describe("before the MANAGER key is in", () => {
+  it("#deskora @ai works with today's config and with a manager block whose secret files are not there yet", async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { loadConfig } = await import("../src/config.ts");
+    const { managerDeps } = await import("../src/main.ts");
+    const base = {
+      projects: [{ ...PROJECT }], allowedSlackUsers: [ME], allowedJiraAccounts: ["acc-work"], jiraBaseUrl: "https://jira.example",
+      jiraAiAccountId: "acc-ai", githubAppId: 1, httpPort: 0, dbPath: ":memory:", deploySsh: { host: "h", user: "u", keyPath: "k" },
+    };
+    const manager = { channelId: "C0MANAGER", apiUrl: "http://172.31.250.2:8091", allowedUsers: [ME] };
+    for (const raw of [base, { ...base, manager }]) {
+      const dir = mkdtempSync(join(tmpdir(), "botcfg-"));
+      mkdirSync(join(dir, "s"));
+      for (const f of ["slack_bot_token", "slack_app_token", "jira_email", "jira_token", "github_app.pem", "github_webhook_secret", "jira_webhook_secret"]) {
+        writeFileSync(join(dir, "s", f), "x");
+      }
+      writeFileSync(join(dir, "config.json"), JSON.stringify(raw));
+      const cfg = loadConfig(join(dir, "config.json"), join(dir, "s"));
+      const t = makeDeps();
+      t.deps.cfg = cfg;
+      t.deps.manager = managerDeps(cfg);
+      expect(t.deps.manager).toBeUndefined();
+      const { app, events } = fakeBolt();
+      buildApp(t.deps, app, "UBOT");
+      await events.get("app_mention")!({ event: { channel: PROJECT.slackChannelId, user: ME, ts: "500.000", text: "<@UBOT> 장바구니 버그 고쳐줘" } });
+      expect(t.jira.issues.get("DSK-1")?.summary).toBe("장바구니 버그 고쳐줘");
+      expect(t.github.dispatches).toHaveLength(1);
+      expect(t.slack.texts()).toContain("DSK-1 등록 · AI 작업 시작");
+      // a mention in #manager while it is off is ignored, not sent to Jira
+      await events.get("app_mention")!({ event: { channel: "C0MANAGER", user: ME, ts: "600.000", text: "<@UBOT> 백업 괜찮아?" } });
+      expect(t.jira.issues.size).toBe(1);
+    }
+  });
+});

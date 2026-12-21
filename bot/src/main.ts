@@ -105,6 +105,7 @@ export async function start(): Promise<void> {
   await bolt.start();
   const stopPoller = deps.manager ? startPoller(deps) : () => {};
   console.log(`[bot] 시작: 슬랙 ${auth.team}/${auth.user}, 웹훅 :${cfg.httpPort}, 프로젝트 ${cfg.projects.map((p) => p.name).join(", ")}${deps.manager ? ", #manager 켜짐" : ""}`);
+  if (cfg.managerOff) log(`#manager 꺼짐: ${cfg.managerOff}`);
 
   const stop = async () => {
     console.log("[bot] 종료 중");
