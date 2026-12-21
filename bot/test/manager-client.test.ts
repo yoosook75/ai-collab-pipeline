@@ -52,7 +52,7 @@ describe("ManagerClient", () => {
       .createRequest({ kind: "set_limits", args: { hosting: "g5", disk_mb: 2000 } }, SLACK);
     expect(r).toEqual({ ok: false, kind: "refused", message: "아이디로 다시 말씀해 주세요.", candidates: ["g5chatbot"] });
     expect(await new ManagerClient("http://m", KEY, fetcher(429, { error: "too_many", message: "요청이 너무 많습니다." }).fn).status(1))
-      .toEqual({ ok: false, kind: "refused", message: "요청이 너무 많습니다." });
+      .toEqual({ ok: false, kind: "busy", message: "요청이 너무 많습니다." });
   });
 
   it("names a wrong key or a wrong door in fixed words", async () => {

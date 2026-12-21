@@ -97,11 +97,19 @@ describe("#manager", () => {
     expect(t.slack.posts).toEqual([]);
   });
 
-  it("ignores thread replies in #manager", async () => {
+  it("tells the owner, privately, to start a new message when they mention @ai inside a thread", async () => {
     const t = setup({ kind: "backups", args: {} });
     await onMention(t.deps, mention({ ts: "701.000", threadTs: "700.000" }));
     expect(t.inputs).toEqual([]);
     expect(t.slack.posts).toEqual([]);
+    expect(t.slack.ephemerals).toEqual([{ channel: CH, user: ME, text: "스레드 안의 말은 읽지 않습니다. 채널에 새 메시지로 @ai 를 불러 주세요." }]);
+  });
+
+  it("says MANAGER is busy when it is rate limited", async () => {
+    const t = setup({ kind: "backups", args: {} });
+    t.manager.next = { ok: false, kind: "busy", message: "요청이 너무 많습니다." };
+    await onMention(t.deps, mention());
+    expect(t.slack.posts.at(-1)!.text).toBe("요청이 너무 많습니다.");
   });
 
   it("handles a repeated event once", async () => {

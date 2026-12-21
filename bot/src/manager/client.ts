@@ -7,6 +7,8 @@ export type Result =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   | { ok: true; body: any }
   | { ok: false; kind: "unreachable" }
+  /** 429: MANAGER's per-minute limit; nothing is wrong, ask again later */
+  | { ok: false; kind: "busy"; message: string }
   | { ok: false; kind: "refused"; message: string; candidates?: string[] };
 
 export type ManagerClientLike = Pick<ManagerClient, "query" | "createRequest" | "status">;
@@ -45,6 +47,7 @@ export class ManagerClient {
     if (res.ok) return { ok: true, body: data };
     if (res.status >= 500) return { ok: false, kind: "unreachable" };
     if (res.status === 401) return { ok: false, kind: "refused", message: "MANAGER가 봇 열쇠를 받지 않았습니다. 봇 열쇠를 확인해 주세요." };
+    if (res.status === 429) return { ok: false, kind: "busy", message: typeof data?.message === "string" ? data.message : "요청이 너무 많습니다. 잠시 뒤 다시 말씀해 주세요." };
     if (res.status === 404 || typeof data?.message !== "string") return { ok: false, kind: "refused", message: "MANAGER에서 찾지 못했습니다." };
     const candidates = Array.isArray(data.candidates) ? data.candidates.map(String) : undefined;
     return { ok: false, kind: "refused", message: data.message, ...(candidates ? { candidates } : {}) };

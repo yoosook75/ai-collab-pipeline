@@ -13,8 +13,14 @@ export async function onManagerMention(
   e: { channel: string; user: string; ts: string; threadTs?: string; text: string },
 ): Promise<void> {
   const m = d.cfg.manager;
-  if (!m || (e.threadTs && e.threadTs !== e.ts)) return;
+  if (!m) return;
   if (!d.store.markSeen(`${e.channel}:${e.ts}`)) return;
+  if (e.threadTs && e.threadTs !== e.ts) {
+    if (m.allowedUsers.includes(e.user)) {
+      await d.slack.ephemeral(e.channel, e.user, "스레드 안의 말은 읽지 않습니다. 채널에 새 메시지로 @ai 를 불러 주세요.");
+    }
+    return;
+  }
   if (!m.allowedUsers.includes(e.user)) {
     await d.slack.ephemeral(e.channel, e.user, "MANAGER 일은 허용된 사람만 시킬 수 있어요.");
     return;
@@ -49,6 +55,8 @@ export async function onManagerMention(
         await say(requestCreated(r.body));
       } else if (r.kind === "unreachable") {
         await say("MANAGER에 닿지 못해 승인 요청을 만들지 않았습니다. 잠시 뒤 다시 말씀해 주세요.");
+      } else if (r.kind === "busy") {
+        await say(refusalText(r.message, undefined));
       } else {
         await say(refusalText(r.message, r.candidates));
       }
@@ -57,6 +65,7 @@ export async function onManagerMention(
     const r = await d.manager.client.query(intent, slack);
     if (r.ok) await say(replyFor(intent.kind, r.body.data));
     else if (r.kind === "unreachable") await say(UNREACHABLE);
+    else if (r.kind === "busy") await say(refusalText(r.message, undefined));
     else await say(refusalText(r.message, r.candidates));
   } catch (err) {
     log(`#manager 처리 실패: ${(err as Error).name}`);

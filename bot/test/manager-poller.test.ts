@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pollOnce, GIVE_UP_MS } from "../src/manager/poller.ts";
+import { pollOnce, GIVE_UP_MS, MAX_AGE_MS } from "../src/manager/poller.ts";
 import { Store } from "../src/store.ts";
 import type { Result } from "../src/manager/client.ts";
 import { makeDeps } from "./fakes.ts";
@@ -54,7 +54,7 @@ describe("pollOnce", () => {
   it("after an hour of failed status calls posts the fallback once and stops", async () => {
     const t = setup({ 1: { ok: false, kind: "unreachable" } });
     t.store.addManagerRequest(1, "C", "1.0");
-    const t0 = new Date("2026-12-22T00:00:00Z");
+    const t0 = new Date();
     await pollOnce(t.deps, t0);
     await pollOnce(t.deps, new Date(t0.getTime() + GIVE_UP_MS - 1000));
     expect(t.slack.posts).toEqual([]);
@@ -68,7 +68,7 @@ describe("pollOnce", () => {
     const answers: Record<number, Result> = { 1: { ok: false, kind: "unreachable" } };
     const t = setup(answers);
     t.store.addManagerRequest(1, "C", "1.0");
-    const t0 = new Date("2026-12-22T00:00:00Z");
+    const t0 = new Date();
     await pollOnce(t.deps, t0);
     answers[1] = { ok: true, body: { id: 1, status: "pending", result: null } };
     await pollOnce(t.deps, new Date(t0.getTime() + 1000));
@@ -85,6 +85,36 @@ describe("pollOnce", () => {
     expect(t.store.openManagerRequests()).toHaveLength(1);
     await pollOnce(t.deps);
     expect(t.slack.posts).toHaveLength(1);
+    expect(t.store.openManagerRequests()).toEqual([]);
+  });
+
+  it("treats MANAGER's rate limit as 'ask again later', not as a failure", async () => {
+    const t = setup({ 1: { ok: false, kind: "busy", message: "요청이 너무 많습니다." } });
+    t.store.addManagerRequest(1, "C", "1.0");
+    const t0 = new Date();
+    await pollOnce(t.deps, t0);
+    await pollOnce(t.deps, new Date(t0.getTime() + GIVE_UP_MS + 1000));
+    expect(t.slack.posts).toEqual([]);
+    expect(t.store.openManagerRequests()).toHaveLength(1);
+  });
+
+  it("stops following a request after MAX_AGE_MS, whatever MANAGER says, and says so once", async () => {
+    const t = setup({ 1: { ok: true, body: { id: 1, status: "running", result: null } } });
+    t.store.addManagerRequest(1, "C", "1.0");
+    const created = new Date(t.store.openManagerRequests()[0].createdAt);
+    await pollOnce(t.deps, new Date(created.getTime() + MAX_AGE_MS - 1000));
+    expect(t.slack.posts).toEqual([]);
+    await pollOnce(t.deps, new Date(created.getTime() + MAX_AGE_MS));
+    expect(t.slack.posts.map((p) => p.text)).toEqual(["#1 결과를 확인하지 못했습니다. MANAGER [승인]에서 봐 주세요."]);
+    expect(t.store.openManagerRequests()).toEqual([]);
+  });
+
+  it("closes an old request even when the thread can no longer be posted to", async () => {
+    const t = setup({ 1: { ok: true, body: { id: 1, status: "done", result: null } } });
+    t.store.addManagerRequest(1, "C", "1.0");
+    const created = new Date(t.store.openManagerRequests()[0].createdAt);
+    t.slack.failPosts = 5;
+    await pollOnce(t.deps, new Date(created.getTime() + MAX_AGE_MS));
     expect(t.store.openManagerRequests()).toEqual([]);
   });
 
